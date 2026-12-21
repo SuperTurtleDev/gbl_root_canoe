@@ -68,6 +68,13 @@ deployment page. Settings > **Re-deploy** opens the same page at any time.
   flashes the vulnerable ABL to the current slot.
 - Secure boot is touched only when the keystore already holds the key.
 
+## One operation at a time
+
+Everything that writes the device, and every deployment pick or probe, runs
+under one lock. A second request is rejected and logged, not queued. While an
+operation runs its buttons are disabled and Back does not leave the deployment
+page. Rotating the screen keeps the page and the running operation.
+
 ## Every later start
 
 - Mount the container if not already mounted: `losetup -o 1MiB -S

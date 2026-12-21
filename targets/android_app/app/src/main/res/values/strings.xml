@@ -121,6 +121,8 @@
     <string name="err_ota_patch">Failed to patch the target-slot ABL: %1$s</string>
     <string name="err_boot_efi_write">Failed to write boot.efi: %1$s</string>
     <string name="msg_ota_skip_copy">Target ABL carries the efisp vulnerability; slot copy skipped, boot.efi/BDS updated</string>
+    <string name="err_unexpected">Operation failed unexpectedly: %1$s</string>
+    <string name="log_op_rejected">another operation is still running; request ignored</string>
     <string name="msg_ota_done">Done: target ABL patched and the old BL copied to %1$s</string>
 
     <!-- Log lines -->
