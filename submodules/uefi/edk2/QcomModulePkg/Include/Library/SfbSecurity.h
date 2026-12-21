@@ -40,6 +40,10 @@
 /* Size in bytes of the fastboot challenge nonce. */
 #define SFB_SECURITY_CHALLENGE_SIZE  32
 
+/* Largest fastboot download accepted while locked: room for the challenge
+ * signature (RSA-4096 is 512 bytes, DER ECDSA far less), nothing more. */
+#define SFB_SECURITY_LOCKED_MAX_DOWNLOAD  1024
+
 /*
  * Load both certificate classes from the mounted config container. Call once
  * after SfbConfigStoreMount, before fastboot can run or any entry launches.

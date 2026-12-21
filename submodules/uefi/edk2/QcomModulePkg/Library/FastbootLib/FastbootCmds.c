@@ -1204,6 +1204,13 @@ CmdDownload (IN CONST CHAR8 *arg, IN VOID *data, IN UINT32 sz)
     return;
   }
 
+  /* Locked mode only needs download for the sb_challenge.sig response. */
+  if (SfbSecurityLocked () &&
+      mNumDataBytes > SFB_SECURITY_LOCKED_MAX_DOWNLOAD) {
+    FastbootFail ("Device locked; download limited to challenge signature");
+    return;
+  }
+
   UnicodeSPrint (OutputString, sizeof (OutputString),
                  (CONST CHAR16 *)L"Downloading %d bytes\r\n", mNumDataBytes);
 
