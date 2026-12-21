@@ -151,22 +151,68 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { boot(app) }
     }
 
+    /**
+     * Copy the bundled engine files to [nativeDir]. Assets only change with
+     * the APK, so a stamp holding the package's lastUpdateTime (versionCode
+     * stays 1 across dev reinstalls) skips every asset read while it matches
+     * and all files exist. Otherwise each file is compared with its asset and
+     * rewritten (and chmod'ed) only when it differs; the stamp is written
+     * last, so an interrupted copy forces a re-check on the next start.
+     */
     private suspend fun installAssets(context: Application) =
         withContext(Dispatchers.IO) {
             val names = listOf("BDS.efi", "secure_fastboot.efi", "patch_abl", "extractfv")
+            val stamp = File(nativeDir, ".stamp")
+            val installed = context.packageManager
+                .getPackageInfo(context.packageName, 0).lastUpdateTime.toString()
+            if (stamp.isFile && stamp.readText() == installed &&
+                names.all { File(nativeDir, it).isFile }) return@withContext
+
             val available = context.assets.list("")?.toList().orEmpty()
+            var complete = true
             for (name in names) {
                 val out = File(nativeDir, name)
                 if (name !in available) {
                     log(s(R.string.log_asset_missing, name))
+                    complete = false
                     continue
                 }
+                val same = out.isFile &&
+                    context.assets.open(name).use { i -> sameContent(i, out) }
+                if (same) continue
                 context.assets.open(name).use { i ->
                     out.outputStream().use { o -> i.copyTo(o) }
                 }
                 shell.run("chmod 0755 '${out.absolutePath}'")
             }
+            if (complete) stamp.writeText(installed)
         }
+
+    /** True when [asset] and [file] hold exactly the same bytes. */
+    private fun sameContent(asset: InputStream, file: File): Boolean =
+        file.inputStream().use { f ->
+            val a = ByteArray(64 * 1024)
+            val b = ByteArray(64 * 1024)
+            var same = true
+            while (true) {
+                val n = asset.readNBytesCompat(a)
+                if (n != f.readNBytesCompat(b)) { same = false; break }
+                if (n == 0) break
+                if ((0 until n).any { a[it] != b[it] }) { same = false; break }
+            }
+            same
+        }
+
+    /** Fill [buf] as far as the stream allows; returns bytes read (0 at EOF). */
+    private fun InputStream.readNBytesCompat(buf: ByteArray): Int {
+        var total = 0
+        while (total < buf.size) {
+            val r = read(buf, total, buf.size - total)
+            if (r < 0) break
+            total += r
+        }
+        return total
+    }
 
     private suspend fun boot(context: Application) {
         update { copy(phase = Phase.LOADING, message = s(R.string.checking)) }
