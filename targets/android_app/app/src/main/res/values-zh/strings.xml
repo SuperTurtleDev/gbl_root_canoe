@@ -58,7 +58,6 @@
     <string name="deploy_need_vuln">请先提供含漏洞的 ABL</string>
     <string name="deploy_err_not_abl">不是有效的 ABL 镜像</string>
     <string name="deploy_err_not_pe">不是有效的 EFI 镜像</string>
-    <string name="deploy_err_patch">ABL 补丁失败</string>
     <string name="deploy_err_no_vuln">所选 ABL 不含 efisp 漏洞</string>
     <string name="deploy_err_no_abl">无法定位当前槽 ABL</string>
     <string name="log_deploy_auto">容器未初始化，进入部署</string>
