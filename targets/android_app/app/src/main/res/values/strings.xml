@@ -117,6 +117,7 @@
     <string name="err_no_slot">Cannot detect the current slot</string>
     <string name="msg_vuln_abl_flashed">Vulnerable ABL flashed to %1$s</string>
     <string name="err_ota_duplicate">Both slots hold the same ABL and boot.efi exists - likely already processed, refusing to run again</string>
+    <string name="err_work_dir">Cannot prepare the work directory %1$s: %2$s</string>
     <string name="err_ota_patch">Failed to patch the target-slot ABL: %1$s</string>
     <string name="err_boot_efi_write">Failed to write boot.efi: %1$s</string>
     <string name="msg_ota_skip_copy">Target ABL carries the efisp vulnerability; slot copy skipped, boot.efi/BDS updated</string>
