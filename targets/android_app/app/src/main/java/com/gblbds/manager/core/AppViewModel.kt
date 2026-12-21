@@ -421,42 +421,60 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Apply one BDS update. Nothing is skipped: the BDS core is flashed, all
      * additional EFIs are copied and every system entry is rewritten from its
-     * template. Signing runs afterwards and skips only images that already
-     * carry a valid, trusted signature.
+     * template. With secure boot on, the EFIs are signed before any of that.
      */
     private suspend fun runSystemUpdate() {
+        // Until it completes, the post-OTA operation has to apply it first.
+        sysUpdatePending = true
         update { copy(message = s(R.string.sys_update_busy)) }
-
-        // 1. BDS core.
-        val bds = device.flashBds(File(nativeDir, SystemEfi.BDS.asset))
-        log(bds.message)
-        if (!bds.ok) { fail(bds.message); return }
-
-        // 2. All additional EFIs.
-        for (efi in SystemEfi.values()) {
-            if (efi == SystemEfi.BDS) continue
-            val name = efi.destName ?: continue
-            val r = device.installEfispEfi(File(nativeDir, efi.asset), name,
-                force = true)
-            log(r.message)
-            if (!r.ok) { fail(r.message); return }
+        val signing = signingPlan() ?: return
+        val images = systemImages(signing) ?: return
+        if (applySystemUpdate(signing, images)) {
+            update { copy(message = s(R.string.sys_update_done)) }
         }
+    }
 
-        // 3. All system boot entries from the templates.
+    /** Install the prepared [images]; FALSE when the update did not complete. */
+    private suspend fun applySystemUpdate(signing: SigningPlan,
+                                          images: Map<SystemEfi, File>): Boolean {
+        update { copy(message = s(R.string.sys_update_busy)) }
+        installSystemImages(images)?.let { fail(it.message); return false }
+
+        // All system boot entries from the templates.
         syncSystemEntries()
 
-        // 4. Secure boot: a device without the key never enabled it, so
-        //    signAll() does nothing there. Valid signatures are skipped
-        //    inside the per-file signer.
-        signAll()
+        // Everything else under persist/efisp. A device without the key never
+        // enabled secure boot, so signAll() does nothing there.
+        val signed = signAll() || signing.cert == null
 
-        sysUpdatePending = false
         val lines = device.readEntries().orEmpty()
-        update {
-            copy(entries = lines.mapNotNull { BootEntry.parse(it) },
-                message = s(R.string.sys_update_done))
-        }
+        update { copy(entries = lines.mapNotNull { BootEntry.parse(it) }) }
         refreshSbState()
+        if (!signed) { opFail(s(R.string.err_sb_incomplete)); return false }
+        sysUpdatePending = false
+        return true
+    }
+
+    /** Every system image ready to install, or null when signing one failed. */
+    private suspend fun systemImages(signing: SigningPlan): Map<SystemEfi, File>? {
+        val images = linkedMapOf<SystemEfi, File>()
+        for (efi in SystemEfi.values()) {
+            val asset = File(nativeDir, efi.asset)
+            images[efi] = if (!efi.signable) asset
+                          else installableImage(signing, asset, efi.asset) ?: return null
+        }
+        return images
+    }
+
+    /** Flash the BDS core, then copy the other EFIs. Returns the failed step. */
+    private suspend fun installSystemImages(images: Map<SystemEfi, File>): Device.Step? {
+        for ((efi, image) in images) {
+            val r = if (efi.destName == null) device.flashBds(image)
+                    else device.installEfispEfi(image, efi.destName, force = true)
+            log(r.message)
+            if (!r.ok) return r
+        }
+        return null
     }
 
     /**
@@ -709,7 +727,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun runDeploy() {
         val ui = _ui.value.deploy ?: return
         if (ui.done) return
-        val bootEfi = deployBootEfi ?: run {
+        val chosen = deployBootEfi ?: run {
             update { copy(message = s(R.string.deploy_need_current)) }
             return
         }
@@ -723,25 +741,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
+        // 1. Secure boot: sign what will be installed before anything is
+        //    written. An unmounted container is formatted below, which leaves
+        //    no certificate to satisfy.
+        val signing = signingPlan(containerRequired = false) ?: return
+        val bootEfi = installableImage(signing, chosen, "boot.efi") ?: return
+        val images = systemImages(signing) ?: return
+
         update { copy(message = s(R.string.deploy_busy)) }
 
-        // 1. BDS core first, then the additional EFIs. The system entries
+        // 2. BDS core first, then the additional EFIs. The system entries
         //    point at the wrapper, so it must be on persist before the
         //    container is seeded.
-        val bds = device.flashBds(File(nativeDir, SystemEfi.BDS.asset))
-        log(bds.message)
-        if (!bds.ok) { opFail(bds.message); return }
+        installSystemImages(images)?.let { opFail(it.message); return }
 
-        for (efi in SystemEfi.values()) {
-            if (efi == SystemEfi.BDS) continue
-            val name = efi.destName ?: continue
-            val r = device.installEfispEfi(File(nativeDir, efi.asset), name,
-                force = true)
-            log(r.message)
-            if (!r.ok) { opFail(r.message); return }
-        }
-
-        // 2. Keep a non-empty container; initialize only when there is
+        // 3. Keep a non-empty container; initialize only when there is
         //    nothing usable to keep.
         val entries = device.readEntries()
         if (entries.isNullOrEmpty()) {
@@ -752,21 +766,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             log(s(R.string.log_container_kept))
         }
 
-        // 3. boot.efi: the previous one becomes boot_backup.efi.
+        // 4. boot.efi: the previous one becomes boot_backup.efi.
         val inst = device.installBootEfi(bootEfi)
         log(inst.message)
         if (!inst.ok) { opFail(inst.message); return }
 
-        // 4. A kept container may predate the initialization marker.
+        // 5. A kept container may predate the initialization marker.
         if (!device.initialized()) {
             val m = device.markInitialized()
             log(m.message)
         }
 
-        // 5. Hardcoded, wrapper-routed system entries.
+        // 6. Hardcoded, wrapper-routed system entries.
         syncSystemEntries()
 
-        // 6. Vulnerable ABL last: only when the running ABL lacks it.
+        // 7. Vulnerable ABL last: only when the running ABL lacks it.
         if (ui.slotVulnerable == false) {
             val vuln = deployVulnFile!!
             val probe = device.probeGbl(vuln)
@@ -777,18 +791,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (!flash.ok) { opFail(flash.message); return }
         }
 
-        // 7. Secure boot: only when the user has a key (i.e. enabled it).
-        //    Per-file signing skips images that already verify, so the deploy
-        //    never re-prompts for unchanged files.
-        signAll()
+        // 8. Everything else under persist/efisp: only when the user has a key
+        //    (i.e. enabled secure boot). Per-file signing skips images that
+        //    already verify, so the ones installed above never prompt again.
+        val signed = signAll() || signing.cert == null
 
         val lines = device.readEntries().orEmpty()
         update {
-            copy(phase = Phase.READY, message = s(R.string.deploy_done),
+            copy(phase = Phase.READY,
                 entries = lines.mapNotNull { BootEntry.parse(it) },
-                deploy = deploy?.copy(done = true))
+                deploy = deploy?.copy(done = signed))
         }
         refreshSbState()
+        if (signed) update { copy(message = s(R.string.deploy_done)) }
+        else opFail(s(R.string.err_sb_incomplete))
     }
 
     // ---- entry editing -------------------------------------------------------
@@ -951,31 +967,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun runOtaUpdate() {
         update { copy(message = s(R.string.ota_busy)) }
+        // Patch and sign everything first: until all of it is ready, nothing
+        // on the device changes.
+        var signing = signingPlan() ?: return
+        val (target, prepared) = device.prepareOta()
+        logStep(prepared)
+        if (target == null) { opFail(prepared.message); return }
+        var bootEfi = installableImage(signing, target.patched, "boot.efi") ?: return
+
         // A component update the user dismissed earlier is applied in full
         // before the OTA operation; otherwise at least the BDS core is
         // refreshed first.
         if (sysUpdatePending) {
-            runSystemUpdate()
-            if (_ui.value.phase == Phase.ERROR) return
-            update { copy(message = s(R.string.ota_busy)) }
+            val images = systemImages(signing) ?: return
+            if (!applySystemUpdate(signing, images)) {
+                opFail(s(R.string.err_ota_not_run, _ui.value.message))
+                return
+            }
+            // With a key left by an interrupted setup, the update has just
+            // turned secure boot on: boot.efi now needs a signature too.
+            if (signing.cert == null) {
+                signing = signingPlan() ?: return
+                bootEfi = installableImage(signing, target.patched, "boot.efi") ?: return
+            }
         } else {
             val bds = device.flashBds(File(nativeDir, SystemEfi.BDS.asset))
             log(bds.message)
             if (!bds.ok) { fail(bds.message); return }
         }
-        val r = device.otaPostUpdate()
-        logStep(r)
+        update { copy(message = s(R.string.ota_busy)) }
+        val r = device.otaPostUpdate(target, bootEfi)
         log(r.message)
-        update { copy(message = r.message) }
         // boot_backup.efi now exists: make sure its wrapper-routed entry is
         // there (and re-route a direct boot.efi entry if this install predates
         // the wrapper).
         syncSystemEntries()
-        if (r.ok) {
-            // The freshly patched boot.efi must be signed when secure boot
-            // is on - one biometric prompt, right here.
-            signIfEnabled("${Device.EFISP_DIR}/boot.efi")
-        }
+        refreshSbState()
+        update { copy(message = r.message) }
     }
 
     // ---- navigation ----------------------------------------------------------
@@ -1272,17 +1300,78 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return def.await()
     }
 
-    /** Called by the UI with the signature, or null when the prompt failed. */
-    fun onSignResult(signature: ByteArray?) {
-        signWaiter?.complete(signature)
-        signWaiter = null
+    /**
+     * Called by the UI with the signature, or null when the prompt failed.
+     * Recreating the Activity can leave a second prompt behind; its late
+     * result must not answer the request for the next file.
+     */
+    fun onSignResult(request: SignRequest, signature: ByteArray?) {
+        if (_ui.value.signRequest !== request) return
         update { copy(signRequest = null) }
+        signWaiter?.complete(signature)
+    }
+
+    /** Certificate every installed image must be signed by; null = none. */
+    private class SigningPlan(val cert: ByteArray?)
+
+    /**
+     * Decide, before the first write of an operation, how its images have to
+     * be signed. With BOOT.CER in the container the BDS refuses everything
+     * that certificate did not sign, so without the matching key the operation
+     * must not start. Returns null after telling the user why.
+     */
+    private suspend fun signingPlan(containerRequired: Boolean = true): SigningPlan? {
+        val state = device.bootCertState()
+        if (state == Device.BootCert.ABSENT ||
+            state == Device.BootCert.NO_CONTAINER && !containerRequired) {
+            return SigningPlan(null)
+        }
+        val enrolled = if (state != Device.BootCert.PRESENT) null else
+            device.readRootFile(Device.BOOT_CERT, File(nativeDir, "sb_enrolled.cer"))
+                ?.let { withContext(Dispatchers.IO) { it.readBytes() } }
+        if (enrolled == null) {
+            opFail(s(R.string.err_sb_unknown))
+            return null
+        }
+        val key = withContext(Dispatchers.IO) { HardwareKey.certDer() }
+        if (key == null || !key.contentEquals(enrolled)) {
+            // The settings page offers "Disable" only for a known state.
+            refreshSbState()
+            opFail(s(R.string.err_sb_key_mismatch))
+            return null
+        }
+        return SigningPlan(key)
     }
 
     /**
-     * Sign one EFI on persist: read, strip, prompt, assemble, write back.
-     * A file that already carries a valid signature by the current keystore
-     * certificate is skipped without prompting.
+     * The file to install for [src]: itself without secure boot, otherwise a
+     * signed app-private copy. Returns null, with the reason shown, when it
+     * could not be signed.
+     */
+    private suspend fun installableImage(signing: SigningPlan, src: File,
+                                         name: String): File? {
+        val cert = signing.cert ?: return src
+        update { copy(message = s(R.string.sb_busy_sign)) }
+        val signed = signedCopy(src, name, cert)
+        if (signed == null) opFail(s(R.string.err_sb_not_installed, name))
+        return signed
+    }
+
+    private suspend fun signedCopy(src: File, name: String, cert: ByteArray): File? {
+        // The engine tools run as root, so src may not be readable directly.
+        val local = File(nativeDir, "signed_$name")
+        if (device.readRootFile(src.absolutePath, local) == null) {
+            log(s(R.string.err_sb_read, src.absolutePath)); return null
+        }
+        val blob = withContext(Dispatchers.IO) { local.readBytes() }
+        val signed = signImage(blob, cert, name) ?: return null
+        return if (signed === blob || writeLocal(local, signed)) local else null
+    }
+
+    /**
+     * Sign one EFI on persist: read, sign, write back. A file that already
+     * carries a valid signature by the current keystore certificate is skipped
+     * without prompting.
      */
     private suspend fun signFileFlow(path: String): Boolean {
         val local = File(nativeDir, "sb_work.efi")
@@ -1294,47 +1383,68 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (cert == null) {
             log(s(R.string.err_sb_nokey)); return false
         }
-        val trusted = withContext(Dispatchers.IO) {
-            try {
-                PeSigner.isTrustedSignature(blob, cert)
-            } catch (e: Exception) {
-                false
-            }
+        val signed = signImage(blob, cert, path.substringAfterLast('/')) ?: return false
+        if (signed === blob) return true
+        if (!writeLocal(local, signed)) return false
+        if (!device.writeRootFile(local, path)) {
+            log(s(R.string.err_sb_write, path)); return false
         }
-        if (trusted) return true
+        return true
+    }
+
+    /**
+     * Strip, prompt and assemble in memory. Returns [blob] itself when it
+     * already verifies under [cert], or null when it could not be signed.
+     */
+    private suspend fun signImage(blob: ByteArray, cert: ByteArray,
+                                  name: String): ByteArray? {
+        if (isTrusted(blob, cert)) return blob
 
         // PE parsing, hashing and assembly copy the whole image; the caller
         // runs in viewModelScope (Dispatchers.Main), so keep them off it.
         val (stripped, canonical) = try {
             withContext(Dispatchers.IO) { PeSigner.prepare(blob) }
         } catch (e: Exception) {
-            log(s(R.string.err_sb_pe, path)); return false
+            log(s(R.string.err_sb_pe, name)); return null
         }
         // Hash locally; only the 51-byte DigestInfo enters the secure
         // element (streaming megabytes into StrongBox froze the app).
         val digestInfo = withContext(Dispatchers.IO) {
             PeSigner.digestInfo(PeSigner.canonicalHash(canonical))
         }
-        val sig = requestSignature(digestInfo, path.substringAfterLast('/'))
+        val sig = requestSignature(digestInfo, name)
         if (sig == null) {
-            log(s(R.string.err_sb_auth, path.substringAfterLast('/')))
-            return false
+            log(s(R.string.err_sb_auth, name)); return null
         }
-        try {
-            withContext(Dispatchers.IO) {
-                // Remove a possible stale root-owned copy first: overwriting
-                // it directly was an EACCES crash.
-                if (local.exists() && !local.canWrite()) local.delete()
-                local.writeBytes(PeSigner.assembleSigned(stripped, cert, sig))
+        val signed = withContext(Dispatchers.IO) {
+            PeSigner.assembleSigned(stripped, cert, sig)
+        }
+        if (!isTrusted(signed, cert)) {
+            log(s(R.string.err_sb_verify, name)); return null
+        }
+        log(s(R.string.log_sb_signed, name))
+        return signed
+    }
+
+    private suspend fun isTrusted(blob: ByteArray, cert: ByteArray): Boolean =
+        withContext(Dispatchers.IO) {
+            try {
+                PeSigner.isTrustedSignature(blob, cert)
+            } catch (e: Exception) {
+                false
             }
-        } catch (e: Exception) {
-            log(s(R.string.err_sb_write, local.name)); return false
         }
-        if (!device.writeRootFile(local, path)) {
-            log(s(R.string.err_sb_write, path)); return false
+
+    private suspend fun writeLocal(local: File, data: ByteArray): Boolean = try {
+        withContext(Dispatchers.IO) {
+            // Remove a possible stale root-owned copy first: overwriting
+            // it directly was an EACCES crash.
+            if (local.exists() && !local.canWrite()) local.delete()
+            local.writeBytes(data)
         }
-        log(s(R.string.log_sb_signed, path.substringAfterLast('/')))
-        return true
+        true
+    } catch (e: Exception) {
+        log(s(R.string.err_sb_write, local.name)); false
     }
 
     /** Re-check DISABLED / ENABLED / DEGRADED (unsigned or untrusted images). */

@@ -124,6 +124,7 @@
     <string name="err_unexpected">Operation failed unexpectedly: %1$s</string>
     <string name="log_op_rejected">another operation is still running; request ignored</string>
     <string name="msg_ota_done">Done: target ABL patched and the old BL copied to %1$s</string>
+    <string name="err_ota_not_run">Post-OTA flash NOT run, because the system component update did not complete: %1$s</string>
 
     <!-- Log lines -->
     <string name="log_asset_missing">warning: asset %1$s missing (run refresh_assets.sh)</string>
@@ -168,6 +169,11 @@
     <string name="err_sb_write">Cannot write %1$s</string>
     <string name="err_sb_nofiles">No EFI files found under persist/efisp</string>
     <string name="err_sb_aborted">Signing failed; certificate not written</string>
+    <string name="err_sb_unknown">Cannot read the secure boot certificate from the config container. Nothing was changed; restart the app and try again.</string>
+    <string name="err_sb_key_mismatch">Secure boot is on, but this app does not hold the matching key (for example after its data was cleared). Nothing was changed. Disable secure boot in Settings first, then try again.</string>
+    <string name="err_sb_not_installed">Signing %1$s was cancelled or failed, so it was not installed. If the fingerprint key no longer works, disable secure boot in Settings first.</string>
+    <string name="err_sb_incomplete">The new images are installed and signed, but signing the other EFI files did not finish. The BDS refuses unsigned files - run Re-sign all EFI files in Settings.</string>
+    <string name="err_sb_verify">The signature for %1$s does not verify</string>
     <string name="log_sb_signed">Signed: %1$s</string>
     <string name="msg_cert_written">BOOT_CERTS certificate written</string>
 

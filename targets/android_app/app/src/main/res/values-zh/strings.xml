@@ -125,6 +125,7 @@
     <string name="err_unexpected">操作意外失败：%1$s</string>
     <string name="log_op_rejected">另一操作仍在进行，已忽略本次请求</string>
     <string name="msg_ota_done">完成：已补丁目标槽 ABL 并将旧 BL 复制到 %1$s</string>
+    <string name="err_ota_not_run">系统组件更新未完成，未执行 OTA 后刷写：%1$s</string>
 
     <!-- Log lines -->
     <string name="log_asset_missing">警告：assets 缺少 %1$s（运行 refresh_assets.sh 补齐）</string>
@@ -169,6 +170,11 @@
     <string name="err_sb_write">无法写入 %1$s</string>
     <string name="err_sb_nofiles">persist/efisp 下没有 EFI 文件</string>
     <string name="err_sb_aborted">签名失败，证书未写入</string>
+    <string name="err_sb_unknown">无法从 config 容器读取安全启动证书。未做任何更改，请重启应用后重试。</string>
+    <string name="err_sb_key_mismatch">安全启动已启用，但本应用没有匹配的密钥（例如应用数据被清除）。未做任何更改。请先在设置中关闭安全启动，然后重试。</string>
+    <string name="err_sb_not_installed">%1$s 签名被取消或失败，未安装该文件。如果指纹密钥已失效，请先在设置中关闭安全启动。</string>
+    <string name="err_sb_incomplete">新镜像已安装并签名，但其它 EFI 文件的签名未完成。BDS 会拒绝未签名的文件，请在设置中重新签名全部 EFI。</string>
+    <string name="err_sb_verify">%1$s 的签名校验未通过</string>
     <string name="log_sb_signed">已签名：%1$s</string>
     <string name="msg_cert_written">BOOT_CERTS 证书已写入</string>
 

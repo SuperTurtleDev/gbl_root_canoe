@@ -42,10 +42,10 @@ class MainActivity : FragmentActivity() {
                     HardwareKey.sign(this@MainActivity, req.digestInfo,
                         object : HardwareKey.SignCallback {
                             override fun onSigned(signature: ByteArray) {
-                                vm.onSignResult(signature)
+                                vm.onSignResult(req, signature)
                             }
                             override fun onFailed(message: String) {
-                                vm.onSignResult(null)
+                                vm.onSignResult(req, null)
                             }
                         })
                 }
