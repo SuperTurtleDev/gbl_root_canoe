@@ -34,6 +34,8 @@ With class A certificates present the device is **locked**. In locked mode:
 
 - The Advanced menu shows only `Enter Fastboot` - the authorization
   interface.
+- The boot menu shows none of the `CONFIG\ENTRIES.CFG` entries, only the
+  built-in rows; the entries appear once authorization succeeds.
 - fastboot rejects `flash:`, `erase:`, `boot` and partition `fetch:` with
   `FAIL sb-locked...`. Only `getvar:`, `download:`, `fetch:sb_challenge`,
   `flash:sb_challenge.sig`, `reboot` and `exit` are available.

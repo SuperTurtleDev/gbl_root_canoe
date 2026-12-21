@@ -20,6 +20,7 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include <Protocol/SimpleTextIn.h>
+#include <Library/SfbSecurity.h>
 
 /* Keeps the translation unit legal when the feature is compiled out. */
 CONST CHAR8 *gSfbMenuModuleTag = "SuperFbMenu";
@@ -345,6 +346,8 @@ SfbAddRow (IN OUT SFB_MENU_ROW  *Rows,
  * The rows of one menu level: the entries directly under Prefix, in list
  * order, with every deeper group folded into one folder row where its first
  * entry sits. The root ends with the built-ins; other levels with Back.
+ * Locked mode offers no stored entries, only the built-ins, so nothing named
+ * in ENTRIES.CFG can be launched from the menu before fastboot authorization.
  */
 STATIC
 UINTN
@@ -354,12 +357,14 @@ SfbBuildRows (IN CONST SFB_ENTRY_LIST *List,
 {
   UINTN    Count = 0;
   UINTN    Index;
+  UINTN    ListCount;
   UINTN    Row;
   CHAR16   Child[SFB_NAME_CHARS];
   BOOLEAN  IsFolder;
   BOOLEAN  Seen;
 
-  for (Index = 0; Index < List->Count; Index++) {
+  ListCount = SfbSecurityLocked () ? 0 : List->Count;
+  for (Index = 0; Index < ListCount; Index++) {
     /* Hidden entries are still normal boot entries in the boot order; only
      * the boot menu leaves them out (and a folder holding just hidden
      * descendants disappears with them). */
