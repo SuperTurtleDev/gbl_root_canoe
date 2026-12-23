@@ -40,13 +40,26 @@ class Device(private val shell: RootShell, private val nativeDir: File,
         const val WRAPPER_PATH = "\\efisp\\secure_fastboot.efi"
         const val BOOT_PATH = "\\efisp\\boot.efi"
         const val BOOT_BACKUP_PATH = "\\efisp\\boot_backup.efi"
+        // patchAbl work directories. The boot.efi built from the current ABL
+        // is kept until it is installed, so probes run somewhere else.
+        const val BOOT_EFI_DIR = "patch"
+        const val PROBE_DIR = "probe"
+        const val OTA_DIR = "ota"
     }
 
     data class Step(val ok: Boolean, val message: String,
                     val detail: String = "")
 
-    /** Result of a patch-engine run: the output file plus its raw log. */
-    data class PatchResult(val file: File?, val output: String)
+    /**
+     * Result of a patch-engine run: the output file (null unless every stage
+     * succeeded) plus its raw log.
+     */
+    data class PatchResult(val file: File?, val output: String) {
+        /** The GBL patch applies only to an ABL that really loads efisp. */
+        val vulnerable: Boolean
+            get() = file != null &&
+                !output.contains("Warning: Failed to patch ABL GBL")
+    }
 
     private suspend fun sh(script: String): RootShell.Result =
         withContext(Dispatchers.IO) { shell.run(script) }
@@ -131,7 +144,9 @@ class Device(private val shell: RootShell, private val nativeDir: File,
     /**
      * Put one of the app's bundled EFIs on persist/efisp under [name].
      * force=false keeps an existing copy (it may already carry a signature);
-     * the update path passes force=true to pick up the bundled version.
+     * the update path passes force=true to pick up the bundled version. The
+     * copy is renamed into place, so a failed one leaves the old file intact;
+     * its temporary name does not end in .efi, so nothing lists or signs it.
      */
     suspend fun installEfispEfi(src: File, name: String, force: Boolean): Step =
         withContext(Dispatchers.IO) {
@@ -146,9 +161,12 @@ class Device(private val shell: RootShell, private val nativeDir: File,
             if (!force && shell.run("test -s ${q(dst)}").ok) {
                 return@withContext Step(true, s(R.string.msg_sys_efi_present, name))
             }
+            val tmp = "$dst.new"
             val r = shell.run(
                 "mkdir -p ${q(EFISP_DIR)} && " +
-                    "cp ${q(src.absolutePath)} ${q(dst)} && sync")
+                    "cp ${q(src.absolutePath)} ${q(tmp)} && sync && " +
+                    "mv -f ${q(tmp)} ${q(dst)} && sync || " +
+                    "{ rm -f ${q(tmp)}; false; }")
             Step(r.ok, if (r.ok) s(R.string.msg_sys_efi_written, name) else r.err)
         }
 
@@ -242,6 +260,24 @@ class Device(private val shell: RootShell, private val nativeDir: File,
     /** TRUE once BOOT_CERTS/BOOT.CER is in the container (BDS enforces). */
     suspend fun bootCertExists(): Boolean = withContext(Dispatchers.IO) {
         shell.run("test -s $BOOT_CERT").ok
+    }
+
+    enum class BootCert { PRESENT, ABSENT, NO_CONTAINER, UNKNOWN }
+
+    /**
+     * Like [bootCertExists], but for deciding what may be installed: a shell
+     * failure or a missing mount is reported as such, never as "absent".
+     */
+    suspend fun bootCertState(): BootCert = withContext(Dispatchers.IO) {
+        val r = shell.run(
+            "if ! grep -q ' $MNT ' /proc/mounts; then echo unmounted; " +
+                "elif test -s $BOOT_CERT; then echo present; else echo absent; fi")
+        when (r.out.trim()) {
+            "present" -> BootCert.PRESENT
+            "absent" -> BootCert.ABSENT
+            "unmounted" -> BootCert.NO_CONTAINER
+            else -> BootCert.UNKNOWN
+        }
     }
 
     /** Write the boot certificate into the container's BOOT_CERTS directory. */
@@ -352,32 +388,48 @@ class Device(private val shell: RootShell, private val nativeDir: File,
 
     /** GBL vulnerability probe on an ABL image via the bundled patcher. */
     suspend fun probeGbl(abl: File): Step = withContext(Dispatchers.IO) {
-        val r = patchAbl(abl)
-        val vulnerable = r.file != null &&
-            !r.output.contains("Warning: Failed to patch ABL GBL")
-        Step(vulnerable,
-            if (vulnerable) s(R.string.msg_vuln_found) else s(R.string.msg_vuln_absent),
+        val r = patchAbl(abl, PROBE_DIR)
+        Step(r.vulnerable,
+            if (r.vulnerable) s(R.string.msg_vuln_found) else s(R.string.msg_vuln_absent),
             r.output)
     }
 
     /**
      * Extract and patch an ABL image. The raw output of both engine tools is
-     * returned so the caller can put it into the log viewer.
+     * returned, also on failure, so the caller can put it into the log viewer.
+     *
+     * Every run starts from an empty directory: extractfv exits 0 without
+     * writing anything when the image holds no PE, and a loader left by an
+     * earlier run must never be patched and judged in its place.
+     *
+     * The result lives in [workDir] until the next run with the same name, so
+     * a caller that keeps it must not share the directory with other runs.
      */
-    suspend fun patchAbl(abl: File): PatchResult = withContext(Dispatchers.IO) {
-        val dir = File(nativeDir, "patch").apply { mkdirs() }
+    suspend fun patchAbl(abl: File, workDir: String): PatchResult = withContext(Dispatchers.IO) {
+        val dir = File(nativeDir, workDir)
+        val clean = shell.run("rm -rf ${q(dir.absolutePath)}")
+        // mkdirs() is false when the old directory is still there.
+        if (!clean.ok || !dir.mkdirs()) {
+            return@withContext PatchResult(null,
+                s(R.string.err_work_dir, dir.absolutePath, clean.err))
+        }
+        val loader = File(dir, "LinuxLoader.efi")
         val patched = File(dir, "patched.efi")
-        val logFile = File(dir, "patch.log")
-        shell.run("rm -f ${q(patched.absolutePath)} ${q(logFile.absolutePath)}")
+        val log = q(File(dir, "patch.log").absolutePath)
         val r = shell.run(
             "${q(File(nativeDir, "extractfv").absolutePath)} -o ${q(dir.absolutePath)} " +
-                "-v ${q(abl.absolutePath)} > ${q(logFile.absolutePath)} 2>&1 && " +
+                "-v ${q(abl.absolutePath)} > $log 2>&1 && " +
+                "test -s ${q(loader.absolutePath)} && " +
                 "${q(File(nativeDir, "patch_abl").absolutePath)} " +
-                "${q(File(dir, "LinuxLoader.efi").absolutePath)} " +
-                "${q(patched.absolutePath)} >> ${q(logFile.absolutePath)} 2>&1; " +
-                "cat ${q(logFile.absolutePath)}")
-        val ok = patched.exists() && patched.length() > 0
-        PatchResult(if (ok) patched else null, r.out)
+                "${q(loader.absolutePath)} ${q(patched.absolutePath)} >> $log 2>&1; " +
+                "rc=\$?; cat $log; exit \$rc")
+        // patch_abl patches in place, so both files have the same size, and it
+        // ends its log with the "Saved to" line. A shorter file or log is a
+        // failed write (full storage); a lost warning would even make the ABL
+        // look vulnerable.
+        val ok = r.ok && patched.length() > 0 && patched.length() == loader.length() &&
+            r.out.contains("Saved to ${patched.absolutePath}")
+        PatchResult(if (ok) patched else null, r.out.ifBlank { r.err })
     }
 
     /**
@@ -412,13 +464,46 @@ class Device(private val shell: RootShell, private val nativeDir: File,
         Step(r.ok, if (r.ok) s(R.string.msg_vuln_abl_flashed, dst) else r.err)
     }
 
+    /** A patched OTA ABL and the partitions it belongs to. */
+    class OtaTarget(val patched: File, val vulnerable: Boolean,
+                    val currentAbl: String, val targetAbl: String)
+
+    /**
+     * First half of the post-OTA operation: patch the TARGET (OTA-written) ABL
+     * into a local file. Nothing on the device changes, so the caller can
+     * still sign the result or give up. The target is null on failure.
+     *
+     * Refuses a likely duplicate run when boot.efi exists and both slots
+     * already hold the same ABL.
+     */
+    suspend fun prepareOta(): Pair<OtaTarget?, Step> = withContext(Dispatchers.IO) {
+        val slot = currentSlot()
+        if (slot != "_a" && slot != "_b") {
+            return@withContext null to Step(false, s(R.string.err_no_slot))
+        }
+        val target = if (slot == "_a") "_b" else "_a"
+        val currentAbl = "$BY_NAME/abl$slot"
+        val targetAbl = "$BY_NAME/abl$target"
+
+        if (bootEfiExists() && shell.run("cmp -s $currentAbl $targetAbl").ok) {
+            return@withContext null to Step(false, s(R.string.err_ota_duplicate))
+        }
+
+        val r = patchAbl(File(targetAbl), OTA_DIR)
+        val patched = r.file ?: return@withContext null to Step(false,
+            s(R.string.err_ota_patch, r.output.take(200)), r.output)
+        OtaTarget(patched, r.vulnerable, currentAbl, targetAbl) to
+            Step(true, "", r.output)
+    }
+
     /**
      * Post-OTA retention, mirroring the magisk module's "flash to other slot"
      * (bl_flasher.sh update-efisp). Run after an OTA has been written to the
      * inactive slot and before rebooting:
      *
-     *   1. patch the TARGET (OTA-written) ABL into a new persist/efisp/boot.efi,
-     *      keeping the previous one as boot_backup.efi
+     *   1. install [patched] - the target ABL from [prepareOta], signed when
+     *      secure boot is on - as persist/efisp/boot.efi, keeping the previous
+     *      one as boot_backup.efi
      *   2. re-flash the BDS onto efisp
      *   3. unless the target ABL carries the GBL vulnerability, copy the
      *      CURRENT (old-BL) ABL over the target slot so the next boot keeps
@@ -426,44 +511,11 @@ class Device(private val shell: RootShell, private val nativeDir: File,
      *
      * The caller appends boot_backup.efi to the boot order afterwards, so the
      * previous loader stays selectable from the BDS menu.
-     *
-     * Refuses a likely duplicate run when boot.efi exists and both slots
-     * already hold the same ABL.
      */
-    suspend fun otaPostUpdate(): Step = withContext(Dispatchers.IO) {
-        val slot = currentSlot()
-        if (slot != "_a" && slot != "_b") {
-            return@withContext Step(false, s(R.string.err_no_slot))
-        }
-        val target = if (slot == "_a") "_b" else "_a"
-        val currentAbl = "$BY_NAME/abl$slot"
-        val targetAbl = "$BY_NAME/abl$target"
-
-        if (bootEfiExists() && shell.run("cmp -s $currentAbl $targetAbl").ok) {
-            return@withContext Step(false,
-                s(R.string.err_ota_duplicate))
-        }
-
-        val dir = File(nativeDir, "ota").apply { mkdirs() }
-        val patched = File(dir, "patched.efi")
-        val logFile = File(dir, "patch.log")
-        shell.run("rm -f ${q(patched.absolutePath)} ${q(logFile.absolutePath)}")
-        val r = shell.run(
-            "${q(File(nativeDir, "extractfv").absolutePath)} -o ${q(dir.absolutePath)} " +
-                "-v $targetAbl > ${q(logFile.absolutePath)} 2>&1 && " +
-                "${q(File(nativeDir, "patch_abl").absolutePath)} " +
-                "${q(File(dir, "LinuxLoader.efi").absolutePath)} " +
-                "${q(patched.absolutePath)} >> ${q(logFile.absolutePath)} 2>&1; " +
-                "cat ${q(logFile.absolutePath)}")
-        if (!patched.exists()) {
-            return@withContext Step(false,
-                s(R.string.err_ota_patch, r.out.take(200)), r.out)
-        }
-        val hasVuln = !r.out.contains("Warning: Failed to patch ABL GBL")
-
+    suspend fun otaPostUpdate(target: OtaTarget, patched: File): Step = withContext(Dispatchers.IO) {
         if (!persistMounted()) {
             return@withContext Step(false,
-                s(R.string.err_persist_not_mounted, PERSIST_MNT), r.out)
+                s(R.string.err_persist_not_mounted, PERSIST_MNT))
         }
 
         // 1. boot.efi: keep the previous one, install the newly patched one.
@@ -471,23 +523,21 @@ class Device(private val shell: RootShell, private val nativeDir: File,
             "mv $EFISP_DIR/boot.efi $EFISP_DIR/boot_backup.efi 2>/dev/null; " +
                 "cp ${q(patched.absolutePath)} $EFISP_DIR/boot.efi && sync")
         if (!put.ok) {
-            return@withContext Step(false, s(R.string.err_boot_efi_write, put.err), r.out)
+            return@withContext Step(false, s(R.string.err_boot_efi_write, put.err))
         }
 
         // 2. Refresh the BDS itself.
         val bds = flashBds(File(nativeDir, "BDS.efi"))
-        if (!bds.ok) return@withContext Step(false, bds.message, r.out)
+        if (!bds.ok) return@withContext bds
 
         // 3. Keep the old BL unless the OTA ABL already loads efisp by itself.
-        if (hasVuln) {
-            return@withContext Step(true,
-                s(R.string.msg_ota_skip_copy), r.out)
+        if (target.vulnerable) {
+            return@withContext Step(true, s(R.string.msg_ota_skip_copy))
         }
         val cp = shell.run(
-            "blockdev --setrw $targetAbl && " +
-                "dd if=$currentAbl of=$targetAbl bs=4M conv=fsync && sync")
-        Step(cp.ok, if (cp.ok)
-            s(R.string.msg_ota_done, targetAbl) else cp.err, r.out)
+            "blockdev --setrw ${target.targetAbl} && " +
+                "dd if=${target.currentAbl} of=${target.targetAbl} bs=4M conv=fsync && sync")
+        Step(cp.ok, if (cp.ok) s(R.string.msg_ota_done, target.targetAbl) else cp.err)
     }
 
     /** Try the repo for a vulnerability ABL; returns the downloaded file or null. */
