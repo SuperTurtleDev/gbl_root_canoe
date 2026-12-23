@@ -1,6 +1,6 @@
 # /init for the BootHookApp payload: a freestanding static AArch64 ELF with no
 # libc and no dependency on the toolchain's startup files. Run `make` here, or
-# `make tools-init` from submodules/uefi.
+# `make boothook` from submodules/uefi.
 #
 # The kernel executes this file from the initramfs, so it has to stay a plain
 # ET_EXEC image: no PIE, no interpreter, no build-id note.

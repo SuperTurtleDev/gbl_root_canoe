@@ -96,11 +96,12 @@ KSU:\BootHookApp.efi
 在仓库根目录执行：
 
 ```sh
-# 构建 AndroidToolsPkg 中的 BootHookApp.efi，并同时构建 payload init
-make -C submodules/uefi tools
+# 构建 BootHookApp.efi 和 payload init（独立 target，不参与 CI 的 tools 构建）
+make -C submodules/uefi boothook
 # 产物：
 #   submodules/uefi/build/BootHookApp.efi
 #   submodules/uefi/build/boothook-init
+# 清理：make -C submodules/uefi boothook-clean
 
 # 仅重新构建 payload init（产物在 init/init）
 make -C submodules/uefi/edk2/AndroidToolsPkg/Application/BootHookApp/init

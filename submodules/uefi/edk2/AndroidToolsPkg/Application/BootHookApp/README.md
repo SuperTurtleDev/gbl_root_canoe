@@ -166,11 +166,12 @@ BootHookApp.
 From the repository root:
 
 ```sh
-# Build BootHookApp.efi from AndroidToolsPkg and the payload init
-make -C submodules/uefi tools
+# Build BootHookApp.efi and the payload init (separate target, not part of CI's tools build)
+make -C submodules/uefi boothook
 # Outputs:
 #   submodules/uefi/build/BootHookApp.efi
 #   submodules/uefi/build/boothook-init
+# Clean: make -C submodules/uefi boothook-clean
 
 # Rebuild only the payload init (output: init/init)
 make -C submodules/uefi/edk2/AndroidToolsPkg/Application/BootHookApp/init

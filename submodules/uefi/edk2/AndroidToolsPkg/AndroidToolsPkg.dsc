@@ -94,13 +94,3 @@
   AndroidToolsPkg/Application/RebootTools/RebootTools.inf
   AndroidToolsPkg/Application/ArbTools/ArbTools.inf
   AndroidToolsPkg/Application/BLTools/BLTools.inf
-  AndroidToolsPkg/Application/BootHookApp/BootHookApp.inf {
-    <LibraryClasses>
-      FdtLib|EmbeddedPkg/Library/FdtLib/FdtLib.inf
-      NULL|MdeModulePkg/Library/LzmaCustomDecompressLib/LzmaDecompressLib.inf
-  }
-  # ABL stand-in for the BootHookApp QEMU test; see BootHookApp/test/qemu.
-  AndroidToolsPkg/Application/BootHookApp/test/qemu/FakeAbl/FakeAbl.inf {
-    <LibraryClasses>
-      FdtLib|EmbeddedPkg/Library/FdtLib/FdtLib.inf
-  }

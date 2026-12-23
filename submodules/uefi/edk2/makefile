@@ -343,7 +343,7 @@ ifeq "$(CLANG_NEED_EXTRA_DLINK_FLAGS)" "true"
 	export CLANG_EXTRA_DLINK_FLAGS := -Wl,--no-relax -Wl,--apply-dynamic-relocs
 endif
 
-.PHONY: all cleanall srpm tools tools-clean securefastboot securefastboot-clean
+.PHONY: all cleanall srpm tools tools-clean boothook boothook-clean securefastboot securefastboot-clean
 
 all: ABL_FV_ELF
 	$(call validate-cum-sign)
@@ -374,6 +374,25 @@ tools: $(EDK_TOOLS_PATH_MARK_FILE)
 tools-clean:
 	@. ./edksetup.sh BaseTools && \
 	build -p $(ANDROID_TOOLS_DSC) -a $(ARCHITECTURE) -t $(TARGET_TOOLS) -b $(TARGET) -j build_androidtools.log cleanall
+	rm -rf $(WORKSPACE)/AndroidToolsPkg/Bin64
+
+# Standalone BootHookApp bootkit and its FakeAbl test app. Kept out of
+# AndroidToolsPkg.dsc so the CI-built `tools` target does not build it.
+BOOTHOOK_DSC := $(WORKSPACE)/AndroidToolsPkg/BootHookApp.dsc
+BOOTHOOK_OUT := Build/BootHookApp/$(TARGET)_$(TARGET_TOOLS)/$(ARCHITECTURE)
+
+boothook: $(EDK_TOOLS_PATH_MARK_FILE)
+	@. ./edksetup.sh BaseTools && \
+	build -p $(BOOTHOOK_DSC) \
+	-a $(ARCHITECTURE) \
+	-t $(TARGET_TOOLS) \
+	-b $(TARGET) \
+	-j build_boothook.log
+	@echo "BootHookApp built: $(BOOTHOOK_OUT)"
+
+boothook-clean:
+	@. ./edksetup.sh BaseTools && \
+	build -p $(BOOTHOOK_DSC) -a $(ARCHITECTURE) -t $(TARGET_TOOLS) -b $(TARGET) -j build_boothook.log cleanall
 	rm -rf $(WORKSPACE)/AndroidToolsPkg/Bin64
 
 # Standalone SecureFastbootPkg preload wrapper. Built from its own DSC so it
