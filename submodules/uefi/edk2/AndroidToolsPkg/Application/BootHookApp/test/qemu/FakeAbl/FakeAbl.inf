@@ -1,0 +1,45 @@
+#/** @file
+#  FakeAbl UEFI application - a stand-in for the stock ABL, for testing
+#  BootHookApp under QEMU.
+#
+#  Copyright (c) 2026, contributors to the canoe ABL tree.
+#  SPDX-License-Identifier: BSD-3-Clause
+#**/
+
+[Defines]
+  INF_VERSION                    = 0x00010006
+  BASE_NAME                      = FakeAbl
+  FILE_GUID                      = 4C7E2A95-8B31-4F6D-A5E0-2D9B6C3F7B18
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 0.1
+  ENTRY_POINT                    = FakeAblEntry
+
+[Sources]
+  FakeAbl.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  ArmPkg/ArmPkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  AndroidToolsPkg/AndroidToolsPkg.dec
+
+[LibraryClasses]
+  ArmLib
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  FdtLib
+  MemoryAllocationLib
+  PrintLib
+  UefiApplicationEntryPoint
+  UefiBootServicesTableLib
+  UefiLib
+  UefiRuntimeServicesTableLib
+
+[Guids]
+  gEfiFileInfoGuid
+  gFdtTableGuid
+  gQcomTokenSpaceGuid
+
+[Protocols]
+  gEfiSimpleFileSystemProtocolGuid

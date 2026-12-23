@@ -1,0 +1,14 @@
+avc_ss_reset
+ebitmap_set_bit
+net_namespace_list
+net_rwsem
+policydb_destroy
+policydb_read
+policydb_write
+security_secctx_to_secid
+selinux_blob_sizes
+selinux_state
+selinux_status_update_policyload
+selnl_notify_policyload
+symtab_insert
+symtab_search

@@ -1,0 +1,20 @@
+# Built payload init
+init/init
+
+# Kernel module build output
+kernel/*.o
+kernel/.*.o
+kernel/.*.cmd
+kernel/*.mod
+kernel/*.mod.c
+kernel/*.ko
+kernel/modules.order
+kernel/Module.symvers
+kernel/tests/probe/*.o
+kernel/tests/probe/.*.o
+kernel/tests/probe/.*.cmd
+kernel/tests/probe/*.mod
+kernel/tests/probe/*.mod.c
+kernel/tests/probe/*.ko
+kernel/tests/probe/modules.order
+kernel/tests/probe/Module.symvers

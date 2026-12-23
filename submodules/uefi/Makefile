@@ -35,7 +35,7 @@ build:
 	@echo "BDS built successfully: build/BDS.efi"
 
 # Build the standalone AndroidToolsPkg applications (RebootTools, ArbTools,
-# BLTools).
+# BLTools, BootHookApp) and the init BootHookApp loads.
 # These are independent UEFI apps launched from the boot menu; they do not
 # affect the main BDS image. Passes the same toolchain env as `build` so the
 # CLANG35 toolchain and BaseTools resolve identically.
@@ -50,14 +50,18 @@ tools:
   		REMOVE_CARVEOUT_REGION=1 QSPA_BOOTCONFIG_ENABLE=1 USER_BUILD_VARIANT=0 TEST_ADAPTER=1 \
   		PREBUILT_HOST_TOOLS="BUILD_CC=clang BUILD_CXX=clang++ LDPATH=-fuse-ld=lld BUILD_AR=llvm-ar"' || true
 	@TOOLS_DIR=edk2/Build/AndroidToolsPkg/RELEASE_CLANG35/AARCH64; \
-	if [ ! -f $$TOOLS_DIR/RebootTools.efi ] || [ ! -f $$TOOLS_DIR/ArbTools.efi ] || [ ! -f $$TOOLS_DIR/BLTools.efi ]; then \
+	if [ ! -f $$TOOLS_DIR/RebootTools.efi ] || [ ! -f $$TOOLS_DIR/ArbTools.efi ] || [ ! -f $$TOOLS_DIR/BLTools.efi ] || [ ! -f $$TOOLS_DIR/BootHookApp.efi ]; then \
 		echo "AndroidToolsPkg build failed"; \
 		exit 1; \
 	fi
+	# BootHookApp loads this as /init of its payload; it stays next to the app.
+	$(MAKE) -C edk2/AndroidToolsPkg/Application/BootHookApp/init
 	mkdir -p ./build
 	cp edk2/Build/AndroidToolsPkg/RELEASE_CLANG35/AARCH64/RebootTools.efi ./build/RebootTools.efi
 	cp edk2/Build/AndroidToolsPkg/RELEASE_CLANG35/AARCH64/ArbTools.efi ./build/ArbTools.efi
 	cp edk2/Build/AndroidToolsPkg/RELEASE_CLANG35/AARCH64/BLTools.efi ./build/BLTools.efi
+	cp edk2/Build/AndroidToolsPkg/RELEASE_CLANG35/AARCH64/BootHookApp.efi ./build/BootHookApp.efi
+	cp edk2/AndroidToolsPkg/Application/BootHookApp/init/init ./build/boothook-init
 	@echo "AndroidTools built successfully: build/RebootTools.efi build/ArbTools.efi build/BLTools.efi"
 
 tools-clean:
@@ -65,6 +69,7 @@ tools-clean:
   		CLANG_BIN=/usr/bin/ CLANG_PREFIX=aarch64-linux-gnu- \
   		PREBUILT_HOST_TOOLS="BUILD_CC=clang BUILD_CXX=clang++ LDPATH=-fuse-ld=lld BUILD_AR=llvm-ar"' || true
 	rm -f ./build/RebootTools.efi ./build/ArbTools.efi ./build/BLTools.efi || true
+	rm -f ./build/BootHookApp.efi ./build/boothook-init || true
 
 # Build the standalone SecureFastbootPkg preload wrapper. It lives in the
 # config container (persist/efisp) and is chainloaded by the BDS, so it is

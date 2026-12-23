@@ -1,0 +1,52 @@
+#/** @file
+#  BootHookApp UEFI application - runs the stock ABL and hooks its initrd.
+#
+#  Copyright (c) 2026, contributors to the canoe ABL tree.
+#  SPDX-License-Identifier: BSD-3-Clause
+#**/
+
+[Defines]
+  INF_VERSION                    = 0x00010006
+  BASE_NAME                      = BootHookApp
+  FILE_GUID                      = 6D1F0B7A-3C45-4E8B-9A2D-5F0C7B1E4A93
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 0.1
+  ENTRY_POINT                    = BootHookAppEntry
+
+[Sources]
+  BootHookApp.c
+  BhAbl.c
+  BhCpio.c
+  BhFdt.c
+  BhInflate.c
+  BhInitrd.c
+  BhLz4.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  AndroidToolsPkg/AndroidToolsPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DevicePathLib
+  FdtLib
+  MemoryAllocationLib
+  PrintLib
+  UefiApplicationEntryPoint
+  UefiBootServicesTableLib
+  UefiLib
+  UefiRuntimeServicesTableLib
+
+[Guids]
+  gEfiFileInfoGuid
+  gLzmaCustomDecompressGuid
+  gQcomTokenSpaceGuid
+
+[Protocols]
+  gEfiLoadedImageProtocolGuid
+  gEfiPartitionRecordGuid
+  gEfiSimpleFileSystemProtocolGuid

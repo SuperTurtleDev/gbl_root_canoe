@@ -1,0 +1,126 @@
+{
+  "module_sha256": "e81e0a37c5a5d0d3c274dead7cdd1ef798b606b61061aa5391daddc1d0d1c10d",
+  "selinux": "enforcing",
+  "results": [
+    {
+      "scenario": "pass",
+      "release": "6.12.76-4k",
+      "result": "PASS",
+      "stage1_executions": 1,
+      "stage2_executions": 1,
+      "log": "/tmp/ksuota2-qemu.wwLBRgEN/qemu.log"
+    },
+    {
+      "scenario": "remount",
+      "release": "6.12.76-4k",
+      "result": "PASS",
+      "stage1_executions": 1,
+      "stage2_executions": 1,
+      "log": "/tmp/ksuota2-qemu.EfAbPtDV/qemu.log"
+    },
+    {
+      "scenario": "sparse",
+      "release": "6.12.76-4k",
+      "result": "PASS",
+      "stage1_executions": 1,
+      "stage2_executions": 1,
+      "log": "/tmp/ksuota2-qemu.GPy6eayf/qemu.log"
+    },
+    {
+      "scenario": "wrong-size",
+      "release": "6.12.76-4k",
+      "result": "PASS",
+      "stage1_executions": 1,
+      "stage2_executions": 1,
+      "log": "/tmp/ksuota2-qemu.boygHjei/qemu.log"
+    },
+    {
+      "scenario": "missing",
+      "release": "6.12.76-4k",
+      "result": "PASS",
+      "stage1_executions": 1,
+      "stage2_executions": 1,
+      "log": "/tmp/ksuota2-qemu.RjjbQCm0/qemu.log"
+    },
+    {
+      "scenario": "collision",
+      "release": "6.12.76-4k",
+      "result": "PASS",
+      "stage1_executions": 1,
+      "stage2_executions": 1,
+      "log": "/tmp/ksuota2-qemu.9IZRsVTE/qemu.log"
+    },
+    {
+      "scenario": "rollback",
+      "release": "6.12.76-4k",
+      "result": "PASS",
+      "stage1_executions": 1,
+      "stage2_executions": 1,
+      "log": "/tmp/ksuota2-qemu.MQRtHqaG/qemu.log"
+    },
+    {
+      "scenario": "direct-io",
+      "release": "6.12.76-4k",
+      "result": "PASS",
+      "stage1_executions": 1,
+      "stage2_executions": 1,
+      "log": "/tmp/ksuota2-qemu.VHamDOQO/qemu.log"
+    },
+    {
+      "scenario": "fallback",
+      "release": "6.12.76-4k",
+      "result": "PASS",
+      "stage1_executions": 1,
+      "stage2_executions": 1,
+      "log": "/tmp/ksuota2-qemu.jjHyShvB/qemu.log"
+    },
+    {
+      "scenario": "no-mount",
+      "release": "6.12.76-4k",
+      "result": "PASS",
+      "stage1_executions": 1,
+      "stage2_executions": 0,
+      "log": "/tmp/ksuota2-qemu.noyKnHgU/qemu.log"
+    },
+    {
+      "scenario": "unload-idle",
+      "release": "6.12.76-4k",
+      "result": "PASS",
+      "stage1_executions": 0,
+      "stage2_executions": 0,
+      "log": "/tmp/ksuota2-qemu.5NRPIGkh/qemu.log"
+    },
+    {
+      "scenario": "kmi5-4k",
+      "release": "6.12.23-android16-5-g2d954fcf3d1b-ab13586339-4k",
+      "result": "PASS",
+      "stage1_executions": 1,
+      "stage2_executions": 1,
+      "log": "/tmp/ksuota2-qemu.CNMDnVIW/qemu.log"
+    },
+    {
+      "scenario": "kmi5-16k",
+      "release": "6.12.38-android16-5-gff4973aefbd2-ab13969798",
+      "result": "PASS",
+      "stage1_executions": 1,
+      "stage2_executions": 1,
+      "log": "/tmp/ksuota2-qemu.06WNCEcH/qemu.log"
+    },
+    {
+      "scenario": "kmi6-16k",
+      "release": "6.12.74-android16-6-g3ec022196c4e-ab15076761",
+      "result": "PASS",
+      "stage1_executions": 1,
+      "stage2_executions": 1,
+      "log": "/tmp/ksuota2-qemu.2Q0PpnTI/qemu.log"
+    },
+    {
+      "scenario": "kmi7-4k",
+      "release": "6.12.97-android16-7-gfd16b21e2b97-ab17094856-4k",
+      "result": "PASS",
+      "stage1_executions": 1,
+      "stage2_executions": 1,
+      "log": "/tmp/ksuota2-qemu.hnQEeUzX/qemu.log"
+    }
+  ]
+}
