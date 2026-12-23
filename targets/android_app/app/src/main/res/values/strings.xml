@@ -57,7 +57,6 @@
     <string name="deploy_need_vuln">Provide a vulnerable ABL first</string>
     <string name="deploy_err_not_abl">Not a valid ABL image</string>
     <string name="deploy_err_not_pe">Not a valid EFI image</string>
-    <string name="deploy_err_patch">Failed to patch the ABL</string>
     <string name="deploy_err_no_vuln">The selected ABL has no efisp vulnerability</string>
     <string name="deploy_err_no_abl">Cannot locate the current slot ABL</string>
     <string name="log_deploy_auto">container not initialized; opening deployment</string>
