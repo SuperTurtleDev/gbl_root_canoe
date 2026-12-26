@@ -61,6 +61,21 @@
   --inset-bottom: max(env(safe-area-inset-bottom, 0px), var(--window-inset-bottom, 0px));
 }
 
+* {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+input,
+textarea,
+select,
+[contenteditable="true"],
+.log-console {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #000000;
@@ -941,7 +956,22 @@ body {
   background: var(--toast-bg);
   color: var(--toast-fg);
   font-size: 13px;
+  text-align: center;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+
+.toast.is-running::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 8px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  vertical-align: -2px;
+  animation: spin 0.8s linear infinite;
 }
 
 @keyframes spin {

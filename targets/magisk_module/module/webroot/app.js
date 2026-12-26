@@ -106,6 +106,9 @@ const i18n = {
     simOta: "待OTA",
     simBds: "有更新",
     toastRunning: "已有任务正在运行",
+    toastTaskStarting: "正在启动任务...",
+    toastTaskInProgress: "任务进行中，请勿退出或重启",
+    logStarting: "正在启动任务...",
     toastStartFlash: "已开始更新",
     toastStartDebug: "已开始模拟测试",
     toastStartBds: "已开始升级引导程序",
@@ -119,7 +122,9 @@ const i18n = {
     toastLogCleared: "日志已清空",
     toastCopied: "已复制日志",
     toastCopyFail: "复制失败",
-    toastRefreshed: "已刷新状态"
+    toastRefreshed: "已刷新状态",
+    toastSessionInitFailed: "状态初始化失败",
+    toastDeviceInfoFailed: "读取设备信息失败"
   },
   en: {
     pageTitle: "Fake BL",
@@ -221,6 +226,9 @@ const i18n = {
     simOta: "OTA",
     simBds: "Update",
     toastRunning: "A task is already running",
+    toastTaskStarting: "Starting task...",
+    toastTaskInProgress: "Task in progress. Do not exit or reboot.",
+    logStarting: "Starting task...",
     toastStartFlash: "Update started",
     toastStartDebug: "Simulation started",
     toastStartBds: "Bootloader upgrade started",
@@ -234,7 +242,9 @@ const i18n = {
     toastLogCleared: "Log cleared",
     toastCopied: "Log copied",
     toastCopyFail: "Copy failed",
-    toastRefreshed: "Status refreshed"
+    toastRefreshed: "Status refreshed",
+    toastSessionInitFailed: "Failed to initialize status",
+    toastDeviceInfoFailed: "Failed to read device information"
   }
 };
 
@@ -246,6 +256,7 @@ const state = {
   previewScene: "normal",
   previewTimers: [],
   moduleDir: "",
+  moduleInfo: null,
   scriptPath: "",
   status: null,
   sysInfo: {},
@@ -253,6 +264,7 @@ const state = {
   selectedChoice: null,
   pendingChoice: null,
   lastActionType: "ota",
+  taskStartedInSession: false,
   pollTimer: null,
   toastTimer: null,
   prevStatusRaw: ""
@@ -362,16 +374,27 @@ function shellQuote(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
 
-function showToast(message) {
-  const bridge = getKsuBridge();
-  if (bridge?.toast) {
-    bridge.toast(message);
+function showToast(message, duration = 2300) {
+  if (!el.toast) {
+    getKsuBridge()?.toast?.(message);
     return;
   }
+  clearTimeout(state.toastTimer);
   el.toast.textContent = message;
   el.toast.classList.remove("hidden");
+  el.toast.classList.toggle("is-running", duration === 0);
+  if (duration > 0) {
+    state.toastTimer = setTimeout(() => {
+      el.toast.classList.add("hidden");
+      el.toast.classList.remove("is-running");
+    }, duration);
+  }
+}
+
+function hideToast() {
   clearTimeout(state.toastTimer);
-  state.toastTimer = setTimeout(() => el.toast.classList.add("hidden"), 2300);
+  el.toast.classList.add("hidden");
+  el.toast.classList.remove("is-running");
 }
 
 function extractStdout(raw) {
@@ -401,6 +424,7 @@ function detectModuleDir() {
   if (bridge.moduleInfo) {
     const raw = bridge.moduleInfo();
     const info = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (info && typeof info === "object") state.moduleInfo = info;
     if (info?.moduleDir) return info.moduleDir;
   }
   const found = extractStdout(
@@ -432,12 +456,16 @@ function readSystemInfo() {
     loadPreviewScene(state.previewScene);
     return;
   }
+  const moduleInfo = state.moduleInfo || {};
+  let moduleVersion = moduleInfo.version || "";
+  let moduleCode = moduleInfo.versionCode ? String(moduleInfo.versionCode) : "";
   try {
     const modDir = shellQuote(state.moduleDir);
+    const moduleProp = parseKeyValue(exec(`cat ${modDir}/module.prop 2>/dev/null`));
+    moduleVersion = moduleProp.version || moduleVersion;
+    moduleCode = moduleProp.versionCode || moduleCode;
     const cmd = [
       `MODDIR=${modDir}`,
-      'MOD_VER=$(grep "^version=" "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2-)',
-      'MOD_CODE=$(grep "^versionCode=" "$MODDIR/module.prop" 2>/dev/null | head -n1 | cut -d= -f2-)',
       'MODEL=$(getprop ro.product.model 2>/dev/null)',
       'PROD=$(getprop ro.product.name 2>/dev/null)',
       'OS_VER=$(getprop ro.build.version.incremental 2>/dev/null)',
@@ -447,11 +475,19 @@ function readSystemInfo() {
       'if [ -b /dev/block/by-name/abl_a ] && [ -b /dev/block/by-name/abl_b ]; then cmp -s /dev/block/by-name/abl_a /dev/block/by-name/abl_b && ABL_SAME=1 || ABL_SAME=0; fi',
       'BDS_MATCH=unknown',
       'if [ -f "$MODDIR/BDS.efi" ] && [ -b /dev/block/by-name/efisp ]; then SZ=$(wc -c < "$MODDIR/BDS.efi" | tr -d "[:space:]"); if [ -n "$SZ" ] && [ "$SZ" -gt 0 ]; then BLK=$(( (SZ + 4095) / 4096 )); H1=$(sha256sum "$MODDIR/BDS.efi" 2>/dev/null | cut -d" " -f1); H2=$(dd if=/dev/block/by-name/efisp bs=4096 count="$BLK" 2>/dev/null | head -c "$SZ" | sha256sum 2>/dev/null | cut -d" " -f1); [ -n "$H1" ] && [ "$H1" = "$H2" ] && BDS_MATCH=1 || BDS_MATCH=0; fi; fi',
-      'printf "MOD_VER=%s\\tMOD_CODE=%s\\tMODEL=%s\\tPROD=%s\\tOS_VER=%s\\tKERNEL=%s\\tHAS_BOOT=%s\\tABL_SAME=%s\\tBDS_MATCH=%s" "$MOD_VER" "$MOD_CODE" "$MODEL" "$PROD" "$OS_VER" "$KERNEL" "$HAS_BOOT" "$ABL_SAME" "$BDS_MATCH"'
+      'printf "MODEL=%s\\tPROD=%s\\tOS_VER=%s\\tKERNEL=%s\\tHAS_BOOT=%s\\tABL_SAME=%s\\tBDS_MATCH=%s" "$MODEL" "$PROD" "$OS_VER" "$KERNEL" "$HAS_BOOT" "$ABL_SAME" "$BDS_MATCH"'
     ].join("; ");
-    state.sysInfo = parseKeyValue(exec(cmd));
-  } catch {
-    state.sysInfo = {};
+    state.sysInfo = {
+      ...parseKeyValue(exec(cmd)),
+      MOD_VER: moduleVersion,
+      MOD_CODE: moduleCode
+    };
+  } catch (err) {
+    state.sysInfo = {
+      MOD_VER: moduleVersion,
+      MOD_CODE: moduleCode
+    };
+    showToast(`${t().toastDeviceInfoFailed}: ${err.message}`);
   }
 }
 
@@ -820,6 +856,12 @@ function refreshStatus(force = false) {
     if (!force && raw === state.prevStatusRaw) return state.status;
     state.prevStatusRaw = raw;
     const parsed = parseKeyValue(raw);
+    if (parsed.RUNNING === "1") {
+      state.taskStartedInSession = true;
+    } else if (parsed.STATE === "success" && !state.taskStartedInSession) {
+      parsed.STATE = "idle";
+      parsed.MESSAGE = "";
+    }
     if (!state.manualLang && (parsed.USER_LANG === "en" || parsed.USER_LANG === "zh")) {
       if (parsed.USER_LANG !== state.lang) applyLanguage(parsed.USER_LANG);
     }
@@ -958,8 +1000,18 @@ function executeSelectedFlash() {
   }
 
   openSheet(el.logSheet);
-  if (choice === "bds") startBdsTools();
-  else startFlash();
+  el.logOutput.textContent = t().logStarting;
+  showToast(t().toastTaskStarting, 0);
+  renderStatus({
+    ...state.status,
+    RUNNING: "1",
+    STATE: "running",
+    MESSAGE: t().toastTaskStarting
+  });
+  setTimeout(() => {
+    if (choice === "bds") startBdsTools();
+    else startFlash();
+  }, 50);
 }
 
 function startFlash() {
@@ -969,8 +1021,10 @@ function startFlash() {
   const mode = isDebug ? "debug" : (withEfisp ? "update-efisp" : "skip-efisp");
   try {
     const out = parseKeyValue(runScript("start", mode));
-    if (out.ALREADY_RUNNING) showToast(dict.toastRunning);
-    else if (out.STARTED === "1") showToast(isDebug ? dict.toastStartDebug : dict.toastStartFlash);
+    if (out.STARTED === "1" || out.ALREADY_RUNNING || out.FINISHED) {
+      state.taskStartedInSession = true;
+    }
+    if (out.ALREADY_RUNNING || out.STARTED === "1") showToast(dict.toastTaskInProgress, 0);
     else if (out.FINISHED === "success") showToast(isDebug ? dict.toastDebugDone : dict.toastFlashDone);
     else if (out.FINISHED === "warning") showToast(dict.toastBlWarn);
     else if (out.FINISHED === "error") showToast(dict.toastFailed);
@@ -985,8 +1039,10 @@ function startBdsTools() {
   const dict = t();
   try {
     const out = parseKeyValue(runScript("start", "update-bds-tools"));
-    if (out.ALREADY_RUNNING) showToast(dict.toastRunning);
-    else if (out.STARTED === "1") showToast(dict.toastStartBds);
+    if (out.STARTED === "1" || out.ALREADY_RUNNING || out.FINISHED) {
+      state.taskStartedInSession = true;
+    }
+    if (out.ALREADY_RUNNING || out.STARTED === "1") showToast(dict.toastTaskInProgress, 0);
     else if (out.FINISHED === "success") showToast(dict.toastBdsDone);
     else if (out.FINISHED === "error") showToast(dict.toastFailed);
     else showToast(dict.toastStartError);
@@ -1048,7 +1104,19 @@ function poll() {
   if (nowRunning || prevRunning) refreshLog();
   if (prevRunning && !nowRunning) {
     readSystemInfo();
-    renderStatus(s || state.status || {});
+    const finished = s || state.status || {};
+    renderStatus(finished);
+    if (finished.STATE === "success") {
+      showToast(state.lastActionType === "bds"
+        ? t().toastBdsDone
+        : (state.lastActionType === "debug" ? t().toastDebugDone : t().toastFlashDone));
+    } else if (finished.STATE === "warning") {
+      showToast(t().toastBlWarn);
+    } else if (finished.STATE === "error") {
+      showToast(t().toastFailed);
+    } else {
+      hideToast();
+    }
   }
   schedulePoll(nowRunning ? 1500 : 6000);
 }
@@ -1064,11 +1132,13 @@ function manualRefresh(notify = false) {
   state.prevStatusRaw = "";
   const s = refreshStatus(true);
   refreshLog();
-  if (s?.RUNNING !== "1") {
+  if (s?.RUNNING === "1") {
+    showToast(t().toastTaskInProgress, 0);
+  } else {
     readSystemInfo();
     renderStatus(s || state.status || {});
+    if (notify) showToast(t().toastRefreshed);
   }
-  if (notify) showToast(t().toastRefreshed);
   schedulePoll(s?.RUNNING === "1" ? 1500 : 6000);
 }
 
@@ -1160,6 +1230,12 @@ function init() {
     state.hasBridge = true;
     state.moduleDir = dir;
     state.scriptPath = `${dir}/bin/bl_flasher.sh`;
+    try {
+      const session = parseKeyValue(runScript("begin-session"));
+      if (session.READY !== "1") showToast(t().toastSessionInitFailed);
+    } catch (err) {
+      showToast(`${t().toastSessionInitFailed}: ${err.message}`);
+    }
     el.previewSimSection.classList.add("hidden");
     readSystemInfo();
     applyLanguage(state.lang);
