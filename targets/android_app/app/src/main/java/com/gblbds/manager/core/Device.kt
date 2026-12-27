@@ -40,6 +40,10 @@ class Device(private val shell: RootShell, private val nativeDir: File,
         const val WRAPPER_PATH = "\\efisp\\secure_fastboot.efi"
         const val BOOT_PATH = "\\efisp\\boot.efi"
         const val BOOT_BACKUP_PATH = "\\efisp\\boot_backup.efi"
+        // patchAbl work directories. The boot.efi built from the current ABL
+        // is kept until it is installed, so probes run somewhere else.
+        const val BOOT_EFI_DIR = "patch"
+        const val PROBE_DIR = "probe"
     }
 
     data class Step(val ok: Boolean, val message: String,
@@ -352,7 +356,7 @@ class Device(private val shell: RootShell, private val nativeDir: File,
 
     /** GBL vulnerability probe on an ABL image via the bundled patcher. */
     suspend fun probeGbl(abl: File): Step = withContext(Dispatchers.IO) {
-        val r = patchAbl(abl)
+        val r = patchAbl(abl, PROBE_DIR)
         val vulnerable = r.file != null &&
             !r.output.contains("Warning: Failed to patch ABL GBL")
         Step(vulnerable,
@@ -363,9 +367,12 @@ class Device(private val shell: RootShell, private val nativeDir: File,
     /**
      * Extract and patch an ABL image. The raw output of both engine tools is
      * returned so the caller can put it into the log viewer.
+     *
+     * The result lives in [workDir] until the next run with the same name, so
+     * a caller that keeps it must not share the directory with other runs.
      */
-    suspend fun patchAbl(abl: File): PatchResult = withContext(Dispatchers.IO) {
-        val dir = File(nativeDir, "patch").apply { mkdirs() }
+    suspend fun patchAbl(abl: File, workDir: String): PatchResult = withContext(Dispatchers.IO) {
+        val dir = File(nativeDir, workDir).apply { mkdirs() }
         val patched = File(dir, "patched.efi")
         val logFile = File(dir, "patch.log")
         shell.run("rm -f ${q(patched.absolutePath)} ${q(logFile.absolutePath)}")
