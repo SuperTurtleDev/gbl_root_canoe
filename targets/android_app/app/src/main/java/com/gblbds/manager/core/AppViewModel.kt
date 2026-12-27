@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.gblbds.manager.R
 import com.gblbds.manager.root.RootShell
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,6 +29,7 @@ import java.security.SecureRandom
 import java.security.Signature
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** UI phases. Deployment has its own page, so the first-run wizard is gone. */
 enum class Phase { LOADING, NO_ROOT, READY, ERROR }
@@ -122,8 +124,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun s(id: Int, vararg args: Any) =
         getApplication<Application>().getString(id, *args)
 
+    // TRUE while an operation runs. Everything that writes the device, or the
+    // work files such a write reads, takes this lock, and nothing else decides
+    // UiState.busy: a nested step cannot report idle before its operation ends.
+    private val operating = AtomicBoolean(false)
+
     private fun update(block: UiState.() -> UiState) {
-        _ui.update { it.block() }
+        _ui.update { it.block().copy(busy = operating.get()) }
+    }
+
+    /** Run [block] under the operation lock, or return null when it is taken. */
+    private suspend fun <T> exclusive(block: suspend () -> T): T? {
+        if (!operating.compareAndSet(false, true)) {
+            log(s(R.string.log_op_rejected))
+            return null
+        }
+        try {
+            update { this }
+            return block()
+        } finally {
+            operating.set(false)
+            update { this }
+        }
+    }
+
+    /**
+     * Launch one user-visible operation. A second one is rejected, never
+     * queued: the state it was requested for is gone once the first ends.
+     * Steps inside an operation are plain suspend functions; only the
+     * outermost call may use this.
+     */
+    private fun operation(onError: (String) -> Unit = ::opFail,
+                          block: suspend () -> Unit) = viewModelScope.launch {
+        try {
+            exclusive(block)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            onError(s(R.string.err_unexpected, e.toString()))
+        }
     }
 
     private fun log(msg: String) = update { copy(log = (log + msg).takeLast(200)) }
@@ -139,16 +178,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun logStep(step: Device.Step) = logOutput(step.detail)
 
     private fun fail(msg: String) = update {
-        copy(phase = Phase.ERROR, message = msg, busy = false, log = log + msg)
+        copy(phase = Phase.ERROR, message = msg, log = log + msg)
     }
 
+    /** Report a failed operation that leaves the current page usable. */
+    private fun opFail(msg: String) = update {
+        copy(message = msg, log = (log + msg).takeLast(200))
+    }
+
+    /** Called for every new Activity; the boot flow runs once per ViewModel. */
     fun start() {
-        if (::shell.isInitialized && _ui.value.phase != Phase.LOADING) return
+        if (::shell.isInitialized) return
         val app = getApplication<Application>()
         shell = RootShell()
         nativeDir = File(app.filesDir, "bin").apply { mkdirs() }
         device = Device(shell, nativeDir, app.resources)
-        viewModelScope.launch { boot(app) }
+        operation(onError = ::fail) { boot(app) }
     }
 
     /**
@@ -274,12 +319,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Not initialized (or corrupt): the deployment page decides what to
         // keep and what to install.
-        openDeploy(false)
+        enterDeploy(Screen.MAIN)
     }
 
-    private fun showReady(lines: List<String>, message: String) {
+    private suspend fun showReady(lines: List<String>, message: String) {
         update {
-            copy(phase = Phase.READY, busy = false, message = message,
+            copy(phase = Phase.READY, message = message,
                  entries = lines.mapNotNull { BootEntry.parse(it) })
         }
         refreshSbState()
@@ -380,7 +425,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * carry a valid, trusted signature.
      */
     private suspend fun runSystemUpdate() {
-        update { copy(busy = true, message = s(R.string.sys_update_busy), prompt = null) }
+        update { copy(message = s(R.string.sys_update_busy)) }
 
         // 1. BDS core.
         val bds = device.flashBds(File(nativeDir, SystemEfi.BDS.asset))
@@ -409,7 +454,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val lines = device.readEntries().orEmpty()
         update {
             copy(entries = lines.mapNotNull { BootEntry.parse(it) },
-                busy = false, message = s(R.string.sys_update_done))
+                message = s(R.string.sys_update_done))
         }
         refreshSbState()
     }
@@ -457,25 +502,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- deployment ----------------------------------------------------------
 
-    private var deployCurrentFile: File? = null
-    private var deployCurrentIsEfi = false
-    private var deployPrepared: File? = null
+    // The image that will become boot.efi. Always the one named by
+    // DeployUi.currentLabel: both are set and cleared together.
+    private var deployBootEfi: File? = null
     private var deployVulnFile: File? = null
     private var deployReturn: Screen = Screen.MAIN
+
+    /** Settings > Re-deploy. */
+    fun openDeploy() = operation { enterDeploy(Screen.SETTINGS) }
 
     /**
      * Open the deployment page: from first boot when the container is not
      * initialized, or from Settings > Re-deploy. The current-slot ABL probe
      * runs automatically; the vulnerable-ABL section depends on its result.
      */
-    fun openDeploy(fromSettings: Boolean) = viewModelScope.launch {
-        deployReturn = if (fromSettings) Screen.SETTINGS else Screen.MAIN
-        deployCurrentFile = null
-        deployCurrentIsEfi = false
-        deployPrepared = null
+    private suspend fun enterDeploy(returnTo: Screen) {
+        deployReturn = returnTo
+        deployBootEfi = null
         deployVulnFile = null
         update {
-            copy(screen = Screen.DEPLOY, busy = true,
+            copy(screen = Screen.DEPLOY,
                 deploy = DeployUi(), message = s(R.string.deploy_probing))
         }
         val clean = !device.efispHasMz()
@@ -486,12 +532,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             probe.ok
         }
         update {
-            copy(busy = false,
-                message = when (vuln) {
-                    null -> s(R.string.deploy_err_no_abl)
-                    true -> s(R.string.deploy_slot_vuln)
-                    false -> s(R.string.deploy_slot_clean)
-                },
+            copy(message = when (vuln) {
+                null -> s(R.string.deploy_err_no_abl)
+                true -> s(R.string.deploy_slot_vuln)
+                false -> s(R.string.deploy_slot_clean)
+            },
                 deploy = deploy?.copy(efispClean = clean, slotVulnerable = vuln))
         }
     }
@@ -520,65 +565,65 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Current system ABL straight from the running slot (clean system only). */
-    fun usePartitionCurrent() = viewModelScope.launch {
-        val abl = device.currentAblFile() ?: return@launch
-        update { copy(busy = true, message = s(R.string.deploy_checking)) }
-        val patched = device.patchAbl(abl)
-        logOutput(patched.output)
-        if (patched.file == null) {
-            update { copy(busy = false, message = s(R.string.deploy_err_not_abl)) }
-            return@launch
-        }
-        deployCurrentFile = abl
-        deployCurrentIsEfi = false
-        deployPrepared = patched.file
-        update {
-            copy(busy = false,
-                deploy = deploy?.copy(
-                    currentLabel = s(R.string.deploy_from_partition_label)))
-        }
+    fun usePartitionCurrent() = operation {
+        val abl = device.currentAblFile() ?: return@operation
+        acceptCurrentAbl(abl, s(R.string.deploy_from_partition_label))
     }
 
     /** The running slot is already vulnerable: no ABL file is needed. */
-    fun usePartitionVuln() = update {
-        copy(deploy = deploy?.copy(
-            vulnLabel = s(R.string.deploy_from_partition_label),
-            vulnVerified = true))
+    fun usePartitionVuln() = operation {
+        deployVulnFile = null
+        update {
+            copy(deploy = deploy?.copy(
+                vulnLabel = s(R.string.deploy_from_partition_label),
+                vulnVerified = true))
+        }
     }
 
-    fun downloadVulnAbl() = viewModelScope.launch {
-        update { copy(busy = true, message = s(R.string.busy_download)) }
+    /** Forget the current-ABL choice before its files are overwritten. */
+    private fun clearCurrentChoice() {
+        deployBootEfi = null
+        update { copy(deploy = deploy?.copy(currentLabel = null)) }
+    }
+
+    /** Forget the vulnerable-ABL choice before its file is overwritten. */
+    private fun clearVulnChoice() {
+        deployVulnFile = null
+        update { copy(deploy = deploy?.copy(vulnLabel = null, vulnVerified = null)) }
+    }
+
+    fun downloadVulnAbl() = operation {
+        clearVulnChoice()
+        update { copy(message = s(R.string.busy_download)) }
         val f = device.fetchRepoAbl()
         if (f == null) {
-            update { copy(busy = false, message = s(R.string.busy_repo)) }
-            return@launch
+            update { copy(message = s(R.string.busy_repo)) }
+            return@operation
         }
         checkVulnAbl(f, s(R.string.deploy_repo_label))
     }
 
     private suspend fun acceptCurrentAbl(f: File, label: String) {
-        update { copy(busy = true, message = s(R.string.deploy_checking)) }
-        val patched = device.patchAbl(f)
+        clearCurrentChoice()
+        update { copy(message = s(R.string.deploy_checking)) }
+        val patched = device.patchAbl(f, Device.BOOT_EFI_DIR)
         logOutput(patched.output)
         if (patched.file == null) {
-            update { copy(busy = false, message = s(R.string.deploy_err_not_abl)) }
+            update { copy(message = s(R.string.deploy_err_not_abl)) }
             return
         }
-        deployCurrentFile = f
-        deployCurrentIsEfi = false
-        deployPrepared = patched.file
-        update { copy(busy = false, deploy = deploy?.copy(currentLabel = label)) }
+        deployBootEfi = patched.file
+        update { copy(deploy = deploy?.copy(currentLabel = label)) }
     }
 
     private suspend fun checkVulnAbl(f: File, label: String) {
-        update { copy(busy = true, message = s(R.string.deploy_checking)) }
+        update { copy(message = s(R.string.deploy_checking)) }
         val probe = device.probeGbl(f)
         logStep(probe)
         deployVulnFile = if (probe.ok) f else null
         update {
-            copy(busy = false,
-                message = if (probe.ok) s(R.string.deploy_status_vuln)
-                          else s(R.string.deploy_status_no_vuln),
+            copy(message = if (probe.ok) s(R.string.deploy_status_vuln)
+                           else s(R.string.deploy_status_no_vuln),
                 deploy = deploy?.copy(
                     vulnLabel = if (probe.ok) label else null,
                     vulnVerified = probe.ok))
@@ -599,9 +644,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             update { copy(message = s(R.string.deploy_err_not_pe)) }
             return
         }
-        deployCurrentFile = f
-        deployCurrentIsEfi = true
-        deployPrepared = null
+        deployBootEfi = f
         update { copy(deploy = deploy?.copy(currentLabel = label)) }
     }
 
@@ -611,21 +654,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * next tap a no-op, because setting the same value again does not change
      * the state and the picker effect never re-runs.
      */
-    fun onFilePicked(kind: FileRequest.Kind, uri: Uri?) = viewModelScope.launch {
+    fun onFilePicked(kind: FileRequest.Kind, uri: Uri?) {
         update { copy(requestFile = null) }
-        if (uri == null) return@launch
+        if (uri != null) operation { acceptPickedFile(kind, uri) }
+    }
+
+    private suspend fun acceptPickedFile(kind: FileRequest.Kind, uri: Uri) {
         val name = when (kind) {
             FileRequest.Kind.ABL_CURRENT -> "deploy_current.abl"
             FileRequest.Kind.ABL_VULN -> "deploy_vuln.abl"
             FileRequest.Kind.PATCHED_EFI -> "deploy_boot.efi"
             FileRequest.Kind.EFI -> "staged.efi"
         }
+        when (kind) {
+            FileRequest.Kind.ABL_CURRENT,
+            FileRequest.Kind.PATCHED_EFI -> clearCurrentChoice()
+            FileRequest.Kind.ABL_VULN -> clearVulnChoice()
+            FileRequest.Kind.EFI -> {}
+        }
         val label = withContext(Dispatchers.IO) { displayName(uri) } ?: name
         val f = try {
             copyUri(uri, name)
         } catch (e: Exception) {
-            log(s(R.string.err_copy_failed, name, e.message ?: ""))
-            return@launch
+            opFail(s(R.string.err_copy_failed, name, e.message ?: ""))
+            return
         }
         when (kind) {
             FileRequest.Kind.ABL_CURRENT -> acceptCurrentAbl(f, label)
@@ -652,16 +704,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
 
     /** Install button on the deployment page. */
-    fun requestDeploy() = viewModelScope.launch { runDeploy() }
-
-    private fun deployFail(msg: String) = update {
-        copy(busy = false, message = msg, log = (log + msg).takeLast(200))
-    }
+    fun requestDeploy() = operation { runDeploy() }
 
     private suspend fun runDeploy() {
         val ui = _ui.value.deploy ?: return
         if (ui.done) return
-        val current = deployCurrentFile ?: run {
+        val bootEfi = deployBootEfi ?: run {
             update { copy(message = s(R.string.deploy_need_current)) }
             return
         }
@@ -675,25 +723,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
-        update { copy(busy = true, message = s(R.string.deploy_busy)) }
+        update { copy(message = s(R.string.deploy_busy)) }
 
-        // 1. boot.efi: an already patched EFI, or a fresh patch of the ABL.
-        val bootEfi = if (deployCurrentIsEfi) current else {
-            val prepared = deployPrepared
-            if (prepared != null) prepared else {
-                val p = device.patchAbl(current)
-                logOutput(p.output)
-                p.file
-            }
-        }
-        if (bootEfi == null) { deployFail(s(R.string.deploy_err_patch)); return }
-
-        // 2. BDS core first, then the additional EFIs. The system entries
+        // 1. BDS core first, then the additional EFIs. The system entries
         //    point at the wrapper, so it must be on persist before the
         //    container is seeded.
         val bds = device.flashBds(File(nativeDir, SystemEfi.BDS.asset))
         log(bds.message)
-        if (!bds.ok) { deployFail(bds.message); return }
+        if (!bds.ok) { opFail(bds.message); return }
 
         for (efi in SystemEfi.values()) {
             if (efi == SystemEfi.BDS) continue
@@ -701,53 +738,53 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val r = device.installEfispEfi(File(nativeDir, efi.asset), name,
                 force = true)
             log(r.message)
-            if (!r.ok) { deployFail(r.message); return }
+            if (!r.ok) { opFail(r.message); return }
         }
 
-        // 3. Keep a non-empty container; initialize only when there is
+        // 2. Keep a non-empty container; initialize only when there is
         //    nothing usable to keep.
         val entries = device.readEntries()
         if (entries.isNullOrEmpty()) {
             val r = device.initializeContainer(containerBytes)
             log(r.message)
-            if (!r.ok) { deployFail(r.message); return }
+            if (!r.ok) { opFail(r.message); return }
         } else {
             log(s(R.string.log_container_kept))
         }
 
-        // 4. boot.efi: the previous one becomes boot_backup.efi.
+        // 3. boot.efi: the previous one becomes boot_backup.efi.
         val inst = device.installBootEfi(bootEfi)
         log(inst.message)
-        if (!inst.ok) { deployFail(inst.message); return }
+        if (!inst.ok) { opFail(inst.message); return }
 
-        // 5. A kept container may predate the initialization marker.
+        // 4. A kept container may predate the initialization marker.
         if (!device.initialized()) {
             val m = device.markInitialized()
             log(m.message)
         }
 
-        // 6. Hardcoded, wrapper-routed system entries.
+        // 5. Hardcoded, wrapper-routed system entries.
         syncSystemEntries()
 
-        // 7. Vulnerable ABL last: only when the running ABL lacks it.
+        // 6. Vulnerable ABL last: only when the running ABL lacks it.
         if (ui.slotVulnerable == false) {
             val vuln = deployVulnFile!!
             val probe = device.probeGbl(vuln)
             logStep(probe)
-            if (!probe.ok) { deployFail(s(R.string.deploy_err_no_vuln)); return }
+            if (!probe.ok) { opFail(s(R.string.deploy_err_no_vuln)); return }
             val flash = device.flashVulnAbl(vuln)
             log(flash.message)
-            if (!flash.ok) { deployFail(flash.message); return }
+            if (!flash.ok) { opFail(flash.message); return }
         }
 
-        // 8. Secure boot: only when the user has a key (i.e. enabled it).
+        // 7. Secure boot: only when the user has a key (i.e. enabled it).
         //    Per-file signing skips images that already verify, so the deploy
         //    never re-prompts for unchanged files.
         signAll()
 
         val lines = device.readEntries().orEmpty()
         update {
-            copy(phase = Phase.READY, busy = false, message = s(R.string.deploy_done),
+            copy(phase = Phase.READY, message = s(R.string.deploy_done),
                 entries = lines.mapNotNull { BootEntry.parse(it) },
                 deploy = deploy?.copy(done = true))
         }
@@ -862,7 +899,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun save() = viewModelScope.launch {
+    fun save() = operation {
         update { copy(busy = true, message = s(R.string.busy_save)) }
         val list = _ui.value.entries
         val added = mutableListOf<String>()
@@ -874,7 +911,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val r = shell.run(
                 "mkdir -p ${device.q(Device.EFISP_DIR)} && " +
                     "cp ${device.q(src)} ${device.q(dst)} && sync")
-            if (!r.ok) { fail(s(R.string.err_copy_failed, name, r.err)); return@launch }
+            if (!r.ok) { fail(s(R.string.err_copy_failed, name, r.err)); return@operation }
             added.add(name)
         }
         for (name in pendingDeletes) {
@@ -890,7 +927,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
         val w = device.writeEntries(list.map { it.toLine() })
         log(w.message)
-        if (!w.ok) { fail(w.message); return@launch }
+        if (!w.ok) { fail(w.message); return@operation }
         update {
             copy(entries = list.map { it.copy(stagedFile = null) },
                 busy = false, message = s(R.string.msg_saved))
@@ -913,14 +950,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun runOtaUpdate() {
-        update { copy(busy = true, message = s(R.string.ota_busy)) }
+        update { copy(message = s(R.string.ota_busy)) }
         // A component update the user dismissed earlier is applied in full
         // before the OTA operation; otherwise at least the BDS core is
         // refreshed first.
         if (sysUpdatePending) {
             runSystemUpdate()
             if (_ui.value.phase == Phase.ERROR) return
-            update { copy(busy = true, message = s(R.string.ota_busy)) }
+            update { copy(message = s(R.string.ota_busy)) }
         } else {
             val bds = device.flashBds(File(nativeDir, SystemEfi.BDS.asset))
             log(bds.message)
@@ -929,7 +966,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val r = device.otaPostUpdate()
         logStep(r)
         log(r.message)
-        update { copy(busy = false, message = r.message) }
+        update { copy(message = r.message) }
         // boot_backup.efi now exists: make sure its wrapper-routed entry is
         // there (and re-route a direct boot.efi entry if this install predates
         // the wrapper).
@@ -947,14 +984,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun backToMain() = update { copy(screen = Screen.MAIN) }
     fun backToSettings() = update { copy(screen = Screen.SETTINGS) }
 
+    /** Leaving the deployment page drops its state, so not while it is in use. */
     fun back() {
         when (_ui.value.screen) {
             Screen.MAIN -> {}
             Screen.SETTINGS -> backToMain()
             Screen.FASTBOOT -> backToSettings()
             Screen.PAIRING -> cancelPairing()
-            Screen.DEPLOY -> update {
-                copy(screen = deployReturn, deploy = null, busy = false)
+            Screen.DEPLOY -> if (!operating.get()) update {
+                copy(screen = deployReturn, deploy = null)
             }
             Screen.LOGS -> backToSettings()
         }
@@ -993,7 +1031,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         update { copy(authCerts = certs) }
     }
 
-    fun deleteAuthCert(name: String) = viewModelScope.launch {
+    fun deleteAuthCert(name: String) = operation {
         val r = device.deleteAuthCert(name)
         log(r.message)
         update { copy(message = r.message) }
@@ -1122,8 +1160,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (!verified) fail(R.string.pair_err_sig, "ERR sig")
 
-        val installed = device.installAuthCert(der, sanitizeCertName(cn))
-        if (!installed.ok) {
+        val installed = exclusive { device.installAuthCert(der, sanitizeCertName(cn)) }
+        if (installed?.ok != true) {
             send("ERR store")
             throw PairException(R.string.pair_err_store)
         }
@@ -1300,9 +1338,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Re-check DISABLED / ENABLED / DEGRADED (unsigned or untrusted images). */
-    fun refreshSbState() = viewModelScope.launch {
+    private suspend fun refreshSbState() {
         if (!device.bootCertExists()) {
-            update { copy(sbState = SbState.DISABLED) }; return@launch
+            update { copy(sbState = SbState.DISABLED) }; return
         }
         val trusted = HardwareKey.certDer()
         var ok = trusted != null
@@ -1355,15 +1393,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun disableSecureBoot() {
-        update { copy(busy = true, message = s(R.string.sb_busy)) }
+        update { copy(message = s(R.string.sb_busy)) }
         val rm = device.deleteBootCert()
         log(rm.message)
         if (!rm.ok && device.bootCertExists()) {
-            update { copy(busy = false, message = rm.message) }
+            update { copy(message = rm.message) }
             return
         }
         HardwareKey.delete()
-        update { copy(busy = false, message = s(R.string.sb_disable_done)) }
+        update { copy(message = s(R.string.sb_disable_done)) }
         refreshSbState()
     }
 
@@ -1374,17 +1412,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun signAll(): Boolean {
         if (!HardwareKey.exists()) return false
-        update { copy(busy = true, message = s(R.string.sb_busy)) }
+        update { copy(message = s(R.string.sb_busy)) }
         val cert = HardwareKey.certDer()
         if (cert == null) {
             log(s(R.string.err_sb_nokey))
-            update { copy(busy = false) }
             return false
         }
         val files = device.listEfispEfiFiles()
         if (files.isEmpty()) {
             log(s(R.string.err_sb_nofiles))
-            update { copy(busy = false) }
             return false
         }
         var ok = true
@@ -1400,19 +1436,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             log(w.message)
             ok = w.ok
         }
-        update { copy(busy = false) }
-        refreshSbState()
         return ok
     }
 
     /** Sign a single new/updated file when secure boot is already on. */
     private suspend fun signIfEnabled(path: String) {
         if (!device.bootCertExists()) return
-        update { copy(busy = true, message = s(R.string.sb_busy_sign)) }
-        if (signFileFlow(path)) {
-            update { copy(busy = false, message = s(R.string.sb_msg_signed_ok)) }
-        } else {
-            update { copy(busy = false, message = s(R.string.sb_msg_degraded)) }
+        update { copy(message = s(R.string.sb_busy_sign)) }
+        val ok = signFileFlow(path)
+        update {
+            copy(message = if (ok) s(R.string.sb_msg_signed_ok)
+                           else s(R.string.sb_msg_degraded))
         }
         refreshSbState()
     }
@@ -1423,8 +1457,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         p.onDismiss?.invoke()
     }
 
-    fun confirmPrompt() = viewModelScope.launch {
-        val p = _ui.value.prompt ?: return@launch
+    /** The prompt stays open when another operation is still running. */
+    fun confirmPrompt() = operation {
+        val p = _ui.value.prompt ?: return@operation
         update { copy(prompt = null) }
         p.onConfirm()
     }

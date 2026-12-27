@@ -46,7 +46,9 @@ import kotlin.math.roundToInt
 fun AppScreen(state: UiState, staged: File?, vm: AppViewModel) {
     MaterialTheme(colorScheme =
         if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
-        BackHandler(enabled = state.screen != Screen.MAIN) { vm.back() }
+        // On MAIN the handler only matters while busy: leaving would finish
+        // the Activity and cancel the running operation between two steps.
+        BackHandler(enabled = state.screen != Screen.MAIN || state.busy) { vm.back() }
         Scaffold(
             topBar = {
                 TopAppBar(
@@ -62,7 +64,10 @@ fun AppScreen(state: UiState, staged: File?, vm: AppViewModel) {
                     },
                     navigationIcon = {
                         if (state.screen != Screen.MAIN) {
-                            IconButton(onClick = { vm.back() }) {
+                            IconButton(
+                                onClick = { vm.back() },
+                                enabled = !(state.screen == Screen.DEPLOY && state.busy),
+                            ) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack,
                                     stringResource(R.string.btn_back))
                             }
@@ -81,7 +86,9 @@ fun AppScreen(state: UiState, staged: File?, vm: AppViewModel) {
             },
             floatingActionButton = {
                 if (state.screen == Screen.MAIN && state.phase == Phase.READY) {
-                    FloatingActionButton(onClick = { vm.requestAddEntry() }) {
+                    FloatingActionButton(onClick = {
+                        if (!state.busy) vm.requestAddEntry()
+                    }) {
                         Icon(Icons.Filled.Add, stringResource(R.string.add_title))
                     }
                 }
@@ -104,7 +111,10 @@ fun AppScreen(state: UiState, staged: File?, vm: AppViewModel) {
                 title = { Text(p.title) },
                 text = { Text(p.body) },
                 confirmButton = {
-                    TextButton(onClick = { vm.confirmPrompt() }) { Text(p.confirm) }
+                    TextButton(
+                        onClick = { vm.confirmPrompt() },
+                        enabled = !state.busy,
+                    ) { Text(p.confirm) }
                 },
                 dismissButton = {
                     p.dismiss?.let {
@@ -197,7 +207,7 @@ private fun SettingsScreen(state: UiState, vm: AppViewModel, modifier: Modifier)
         Text(stringResource(R.string.deploy_settings_hint),
             style = MaterialTheme.typography.bodySmall)
         Button(
-            onClick = { vm.openDeploy(true) },
+            onClick = { vm.openDeploy() },
             enabled = !state.busy,
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -240,7 +250,10 @@ private fun SecureFastbootScreen(state: UiState, vm: AppViewModel, modifier: Mod
                                     fontFamily = FontFamily.Monospace)
                             }
                         }
-                        IconButton(onClick = { vm.deleteAuthCert(cert.fileName) }) {
+                        IconButton(
+                            onClick = { vm.deleteAuthCert(cert.fileName) },
+                            enabled = !state.busy,
+                        ) {
                             Icon(Icons.Filled.Delete,
                                 stringResource(R.string.sf_delete))
                         }
@@ -252,6 +265,7 @@ private fun SecureFastbootScreen(state: UiState, vm: AppViewModel, modifier: Mod
 
         Button(
             onClick = { vm.startPairing() },
+            enabled = !state.busy,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(stringResource(R.string.sf_pair_btn))
