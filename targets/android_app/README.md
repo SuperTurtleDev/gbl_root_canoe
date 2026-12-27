@@ -66,7 +66,16 @@ deployment page. Settings > **Re-deploy** opens the same page at any time.
   ensures the initialization marker, rewrites the system entries from their
   templates and - only when the current slot ABL lacks the vulnerability -
   flashes the vulnerable ABL to the current slot.
-- Secure boot is touched only when the keystore already holds the key.
+- With secure boot on, boot.efi and the wrapper are signed before any of this
+  is written (see Secure boot). The key alone, without a certificate in the
+  container, only signs afterwards and then writes the certificate.
+
+## One operation at a time
+
+Everything that writes the device, and every deployment pick or probe, runs
+under one lock. A second request is rejected and logged, not queued. While an
+operation runs its buttons are disabled and Back does not leave the deployment
+page. Rotating the screen keeps the page and the running operation.
 
 ## Every later start
 
@@ -82,8 +91,9 @@ deployment page. Settings > **Re-deploy** opens the same page at any time.
   removed) before anything else.
 - The app then compares the bundled **system components** with the device and
   offers one combined update prompt when anything is outdated (see below).
-- Dismissing that prompt sets a pending flag; the post-OTA operation forces
-  the full component update before running.
+- Dismissing that prompt, or an update that did not complete, sets a pending
+  flag; the post-OTA operation then applies the full component update first
+  and stops when that fails.
 
 ## System component update
 
@@ -102,8 +112,9 @@ against `ENTRIES.CFG`. Signatures are not part of the detection.
 
 On confirm **nothing is skipped**: the BDS is flashed, every additional EFI is
 force-copied, every system entry is rewritten from its template, and then
-`signAll()` runs. When the keystore has no secure-boot key the user never
-enabled it and no secure-boot operation happens at all.
+`signAll()` signs what else under `persist/efisp` still needs it. When the
+keystore has no secure-boot key and the container no certificate, the user
+never enabled it and no secure-boot operation happens at all.
 
 ## Boot entries
 
@@ -144,6 +155,12 @@ signature by the current key.
   signature (WIN_CERTIFICATE + signer certificate equals the keystore
   certificate + RSA verification over the canonical stream). Files that
   already verify are skipped without a fingerprint prompt.
+- The component update, the deployment and the post-OTA operation never
+  install an unsigned image while `BOOT.CER` exists. Before their first write
+  they check that the keystore certificate equals `BOOT.CER`, then sign
+  boot.efi and the wrapper as local files. A missing key (for example after
+  clearing the app data) or a cancelled fingerprint stops the operation with
+  the device unchanged; without the key, disable secure boot first.
 - **Disable** removes `BOOT_CERTS/BOOT.CER` first, then the keystore key.
   Signed EFI files stay as they are but are no longer verified.
 - Without a secure lock screen the key cannot be used, so startup force-
