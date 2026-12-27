@@ -58,7 +58,6 @@
     <string name="deploy_need_vuln">请先提供含漏洞的 ABL</string>
     <string name="deploy_err_not_abl">不是有效的 ABL 镜像</string>
     <string name="deploy_err_not_pe">不是有效的 EFI 镜像</string>
-    <string name="deploy_err_patch">ABL 补丁失败</string>
     <string name="deploy_err_no_vuln">所选 ABL 不含 efisp 漏洞</string>
     <string name="deploy_err_no_abl">无法定位当前槽 ABL</string>
     <string name="log_deploy_auto">容器未初始化，进入部署</string>
@@ -119,6 +118,7 @@
     <string name="err_no_slot">无法识别当前槽位</string>
     <string name="msg_vuln_abl_flashed">漏洞 ABL 已刷入 %1$s</string>
     <string name="err_ota_duplicate">当前槽与目标槽 ABL 相同且 boot.efi 已存在，疑似已处理过，拒绝重复刷写</string>
+    <string name="err_work_dir">无法准备工作目录 %1$s：%2$s</string>
     <string name="err_ota_patch">目标槽 ABL 补丁失败：%1$s</string>
     <string name="err_boot_efi_write">写入 boot.efi 失败：%1$s</string>
     <string name="msg_ota_skip_copy">目标槽 ABL 带 efisp 漏洞，已跳过槽位复制；boot.efi/BDS 已更新</string>
