@@ -351,6 +351,14 @@ USER_LANG=$LANG"
   emit "$out"
 }
 
+begin_session() {
+  ensure_runtime
+  if [ -z "$(current_pid)" ] && [ "$(read_line "$STATE_FILE")" = "success" ]; then
+    write_state idle "$TEXT_IDLE"
+  fi
+  emit "READY=1"
+}
+
 run_flash() {
   mode=$1
   debug=no
@@ -471,6 +479,7 @@ clear_log() {
 }
 
 case "$1" in
+  begin-session) begin_session ;;
   status) print_status ;;
   flash) run_flash "$2" ;;
   start) start_flash "$2" ;;

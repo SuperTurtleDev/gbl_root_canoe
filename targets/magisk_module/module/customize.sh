@@ -22,19 +22,18 @@ echo "$LANG" > "$MODPATH/lang.txt"
 ksud module config set user_lang "$LANG" 2>/dev/null
 sleep 1
 
-cat > "$MODPATH/module.prop" <<EOF
-id=fake_bl_efisp
-version=5.0
-versionCode=12
-author=zaomi
-EOF
+sed -i '/^name=/d; /^description=/d' "$MODPATH/module.prop"
 
 if [ "$LANG" = "zh" ]; then
-  echo "name=假回锁" >> "$MODPATH/module.prop"
-  echo "description=自动刷新bl相关分区到非活动槽位" >> "$MODPATH/module.prop"
+  cat >> "$MODPATH/module.prop" <<EOF
+name=假回锁
+description=伪回锁刷写升级辅助工具
+EOF
 else
-  echo "name=Fake BL EFISP" >> "$MODPATH/module.prop"
-  echo "description=Automatically flash BL-related partitions to inactive slot" >> "$MODPATH/module.prop"
+  cat >> "$MODPATH/module.prop" <<EOF
+name=Fake BL EFISP
+description=Fake BL flashing and upgrade assistant
+EOF
 fi
 
 if [ "$LANG" = "zh" ]; then

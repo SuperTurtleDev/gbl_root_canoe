@@ -3,4 +3,4 @@ name=假回锁
 version=6.1
 versionCode=13
 author=caomi
-description=自动刷新bl相关分区到非活动槽位
+description=伪回锁刷写升级辅助工具

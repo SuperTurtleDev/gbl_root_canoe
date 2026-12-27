@@ -2,119 +2,300 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title id="pageTitle">假回锁 - BL Flasher</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
+  <title id="pageTitle">伪回锁 - GBL Root Canoe</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-<div class="page-shell">
-  <header class="hero-card">
-    <div>
-      <p class="eyebrow" id="lblKsuWebUI">KernelSU Module WebUI</p>
-      <h1>BL Flasher</h1>
-      <p class="hero-copy" id="heroDesc">
-        自动识别当前活动槽位，若新版本存在GBL漏洞则跳过BL刷写；将BL镜像刷写到另一槽位，并将破解ABL放入persist的efisp目录、BDS刷入efisp分区
-      </p>
-    </div>
-    <div class="hero-meta">
-      <span class="chip" id="stateChip">等待检测</span>
-      <span class="chip chip-warn" id="slotChip">槽位未知</span>
-    </div>
-  </header>
+  <div class="page">
+    <!-- Top Bar: Title left-aligned, actions right-aligned -->
+    <header class="top-nav">
+      <h1 class="page-title" id="appTitle">伪回锁</h1>
+      <div class="nav-right">
+        <button class="nav-btn" id="openLogTopBtn" type="button" aria-label="运行日志">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <line x1="8" y1="13" x2="16" y2="13"/>
+            <line x1="8" y1="17" x2="13" y2="17"/>
+          </svg>
+          <span class="nav-dot hidden" id="logRunningDot"></span>
+        </button>
+        <button class="nav-btn" id="refreshBtn" type="button" aria-label="刷新状态">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+            <polyline points="21 3 21 9 15 9"/>
+          </svg>
+        </button>
+        <button class="nav-btn" id="openSettingsTopBtn" type="button" aria-label="设置">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+      </div>
+    </header>
 
-  <main class="grid-layout">
-    <section class="panel stats-panel">
-      <div class="panel-heading">
-        <h2 id="lblSlotStatus">槽位状态</h2>
-        <button class="ghost-button" id="refreshButton" type="button" data-i18n="refresh">刷新</button>
+    <!-- Bento Hero: Left Status Card + Right Stacked Slot Cards -->
+    <section class="bento-grid">
+      <div class="hero-card" id="heroCard" role="button" tabindex="0" aria-live="polite">
+        <span class="hero-badge" id="heroBadge">正常</span>
+        <div class="hero-body">
+          <h2 class="hero-title" id="heroTitle">运行正常</h2>
+          <p class="hero-sub" id="heroSub">引导与当前模块一致</p>
+        </div>
+        <div class="hero-art" id="heroArt" aria-hidden="true"></div>
       </div>
 
-      <div class="stats-grid">
-        <article class="stat-card">
-          <span class="stat-label" id="lblCurrentSlot">当前槽位</span>
-          <strong class="stat-value" id="currentSlot">-</strong>
-        </article>
-        <article class="stat-card accent-card">
-          <span class="stat-label" id="lblTargetSlot">目标槽位</span>
-          <strong class="stat-value" id="targetSlot">-</strong>
-        </article>
-        <article class="stat-card">
-          <span class="stat-label" id="lblImageCount">镜像数量</span>
-          <strong class="stat-value" id="imageCount">0</strong>
-        </article>
-        <article class="stat-card">
-          <span class="stat-label" id="lblTaskStatus">任务状态</span>
-          <strong class="stat-value stat-small" id="taskMessage">等待操作</strong>
-        </article>
-      </div>
-
-      <div class="action-strip">
-        <button class="primary-button" id="flashButton" type="button" data-i18n="flash">刷写到另一槽位</button>
-        <button class="ghost-button" id="bdsToolsButton" type="button" data-i18n="bdsTools">仅更新BDS和Tools</button>
-        <button class="ghost-button" id="clearLogButton" type="button" data-i18n="clearLog">清空日志</button>
-      </div>
-
-      <label class="option-check" for="updateEfispCheckbox">
-        <input id="updateEfispCheckbox" type="checkbox" checked />
-        <span id="lblUpdateEfisp">更新 efisp（默认开启）</span>
-      </label>
-
-      <label class="option-check" for="debugModeCheckbox">
-        <input id="debugModeCheckbox" type="checkbox" />
-        <span id="lblDebugMode">调试模式（仅处理不刷写，生成的文件保存在 tmp 目录）</span>
-      </label>
-
-      <p class="warning-copy" id="lblWarning">
-        刷写对象是 bootloader 相关分区，风险较高。开始前请确认镜像与机型严格匹配。
-      </p>
-    </section>
-
-    <section class="panel map-panel">
-      <div class="panel-heading">
-        <h2 id="lblImageMap">镜像映射</h2>
-        <span class="caption" id="updatedAt">尚未检测</span>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th id="tblPartition">分区名</th>
-              <th id="tblSource">源分区 (当前槽位)</th>
-              <th id="tblTarget">目标分区</th>
-              <th id="tblAction">操作</th>
-            </tr>
-          </thead>
-          <tbody id="imageTableBody">
-            <tr>
-              <td colspan="4" class="empty-row" id="tblWaiting">等待读取模块状态</td>
-            </tr>
-          </tbody>
-        </table>
+      <div class="slot-column">
+        <div class="slot-card">
+          <span class="slot-letter" id="currentSlot">--</span>
+          <span class="slot-caption" id="lblCurrentSlot">当前槽位</span>
+        </div>
+        <div class="slot-card">
+          <span class="slot-letter is-accent" id="targetSlot">--</span>
+          <span class="slot-caption" id="lblTargetSlot">备用槽位</span>
+        </div>
       </div>
     </section>
 
-    <section class="panel log-panel">
-      <div class="panel-heading">
-        <h2 id="lblLog">实时日志</h2>
-        <span class="caption" id="lblAutoPoll">自动轮询最近 200 行</span>
-      </div>
-      <pre id="logOutput">等待日志输出...</pre>
-    </section>
-  </main>
-</div>
+    <div class="card-stack">
+      <!-- Expandable Update Entry Card -->
+      <section class="miuix-card">
+        <button class="item-row" id="flashEntryBtn" type="button" aria-expanded="false" aria-controls="flashSubmenu">
+          <span class="item-icon" aria-hidden="true">
+            <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+          </span>
+          <div class="item-content">
+            <span class="item-title" id="flashEntryTitle">更新伪回锁</span>
+            <span class="item-sub" id="flashEntrySub">点击展开更新选项</span>
+          </div>
+          <span class="item-end">
+            <span class="item-tag hidden" id="flashEntryTag"></span>
+            <svg class="chevron chevron-down" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"/>
+            </svg>
+          </span>
+        </button>
 
-<div class="modal-backdrop hidden" id="confirmModal" aria-hidden="true">
-  <div class="modal-card" role="dialog" aria-modal="true">
-    <p class="eyebrow" id="modalRisk">高风险操作</p>
-    <h2 id="modalTitle">确认刷写</h2>
-    <p id="confirmText">即将开始刷写，请确认操作对象和槽位。</p>
-    <div class="modal-actions">
-      <button class="ghost-button" id="cancelConfirmButton" type="button" data-i18n="cancel">取消</button>
-      <button class="primary-button" id="nextConfirmButton" type="button" data-i18n="continue">继续</button>
+        <div class="flash-submenu" id="flashSubmenu">
+          <div class="flash-submenu-inner">
+            <div class="sub-divider"></div>
+            <button class="sub-option-row" id="optOtaBtn" type="button" role="radio" aria-checked="false">
+              <span class="miuix-radio" aria-hidden="true">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="20 6 9 17 4 12"/>
+                </svg>
+              </span>
+              <div class="item-content">
+                <div class="sub-option-head">
+                  <span class="sub-option-title" id="optOtaTitle">OTA 后重启之前</span>
+                  <span class="item-tag hidden" id="optOtaTag">推荐</span>
+                </div>
+                <span class="sub-option-desc" id="optOtaSub">提取新槽位 ABL 补丁写入 persist 内 boot.efi 并更新引导，若新版无漏洞则将旧 ABL 刷入新槽位（系统更新后重启前务必刷写）</span>
+              </div>
+            </button>
+
+            <div class="sub-divider"></div>
+            <button class="sub-option-row" id="optBdsBtn" type="button" role="radio" aria-checked="false">
+              <span class="miuix-radio" aria-hidden="true">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="20 6 9 17 4 12"/>
+                </svg>
+              </span>
+              <div class="item-content">
+                <div class="sub-option-head">
+                  <span class="sub-option-title" id="optBdsTitle">仅升级伪回锁引导程序</span>
+                  <span class="item-tag hidden" id="optBdsTag">有更新</span>
+                </div>
+                <span class="sub-option-desc" id="optBdsSub">仅更新 efisp 分区的 BDS 引导与工具配置，不动 ABL 分区与 persist 内 boot.efi</span>
+              </div>
+            </button>
+
+            <div class="submenu-next-wrap" id="submenuNextWrap">
+              <div class="submenu-next-inner">
+                <div class="submenu-next-pad">
+                  <button class="miuix-btn btn-primary submenu-next-btn" id="submenuNextBtn" type="button">下一步</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- System Info Card -->
+      <section class="miuix-card info-card">
+        <div class="info-row">
+          <span class="info-label" id="lblModVer">模块版本</span>
+          <span class="info-value" id="valModVer">--</span>
+        </div>
+        <div class="info-row">
+          <span class="info-label" id="lblBdsState">引导版本</span>
+          <span class="info-value" id="valBdsState">--</span>
+        </div>
+        <div class="info-row">
+          <span class="info-label" id="lblOtaState">槽位状态</span>
+          <span class="info-value" id="valOtaState">--</span>
+        </div>
+        <div class="info-row">
+          <span class="info-label" id="lblDeviceModel">设备型号</span>
+          <span class="info-value" id="valDeviceModel">--</span>
+        </div>
+        <div class="info-row">
+          <span class="info-label" id="lblOsVer">系统版本</span>
+          <span class="info-value" id="valOsVer">--</span>
+        </div>
+        <div class="info-row">
+          <span class="info-label" id="lblKernelVer">内核版本</span>
+          <span class="info-value" id="valKernelVer">--</span>
+        </div>
+      </section>
     </div>
   </div>
-</div>
 
-<script src="app.js"></script>
+  <!-- Confirmation Dialog -->
+  <div class="backdrop is-dialog hidden" id="confirmModal" aria-hidden="true">
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+      <h3 class="sheet-title" id="confirmModalTitle">确认更新</h3>
+      <p class="dialog-desc" id="confirmModalDesc"></p>
+
+      <label class="dialog-ack" id="otaAckRow" for="otaAckCheckbox">
+        <input id="otaAckCheckbox" type="checkbox" />
+        <span id="otaAckLabel">我已完成系统更新，且尚未重启</span>
+      </label>
+
+      <div class="dialog-actions">
+        <button class="miuix-btn btn-secondary" id="cancelFlashBtn" type="button">取消</button>
+        <button class="miuix-btn btn-primary" id="startFlashBtn" type="button">开始更新</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Execution Log Dialog -->
+  <div class="backdrop is-dialog hidden" id="logSheet" aria-hidden="true">
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="logSheetTitle">
+      <div class="sheet-head">
+        <h3 class="sheet-head-title" id="logSheetTitle">运行日志</h3>
+        <div class="sheet-head-actions">
+          <button class="link-btn" id="copyLogBtn" type="button">复制</button>
+          <button class="link-btn" id="clearLogBtn" type="button">清空</button>
+          <button class="link-btn is-muted" id="closeLogBtn" type="button">关闭</button>
+        </div>
+      </div>
+      <div class="log-status-pill" id="logStatusPill">
+        <span class="log-dot" aria-hidden="true"></span>
+        <span id="logStatusText">就绪</span>
+      </div>
+      <pre class="log-console" id="logOutput">暂无执行记录</pre>
+      <div class="log-tip hidden" id="logTip"></div>
+    </div>
+  </div>
+
+  <!-- Settings Sheet -->
+  <div class="backdrop hidden" id="settingsSheet" aria-hidden="true">
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="settingsSheetTitle">
+      <div class="sheet-head">
+        <h3 class="sheet-head-title" id="settingsSheetTitle">设置</h3>
+        <button class="link-btn" id="closeSettingsBtn" type="button">完成</button>
+      </div>
+
+      <div class="sheet-group">
+        <div class="sheet-row">
+          <div class="item-content">
+            <span class="item-title" id="lblTheme">外观</span>
+          </div>
+          <div class="seg-control">
+            <button class="seg-btn" data-theme-val="auto" type="button" id="themeAutoBtn">自动</button>
+            <button class="seg-btn" data-theme-val="light" type="button" id="themeLightBtn">浅色</button>
+            <button class="seg-btn" data-theme-val="dark" type="button" id="themeDarkBtn">深色</button>
+          </div>
+        </div>
+        <div class="sheet-divider"></div>
+        <div class="sheet-row">
+          <div class="item-content">
+            <span class="item-title" id="lblLang">语言</span>
+          </div>
+          <div class="seg-control">
+            <button class="seg-btn" data-lang-val="zh" type="button">中文</button>
+            <button class="seg-btn" data-lang-val="en" type="button">EN</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="sheet-group">
+        <label class="sheet-row" id="updateEfispRow" for="updateEfispCheckbox">
+          <div class="item-content">
+            <span class="item-title" id="lblUpdateEfisp">OTA 时同步更新引导区</span>
+            <span class="item-sub" id="subUpdateEfisp">默认开启，同时更新 persist 内 boot.efi 与 BDS</span>
+          </div>
+          <input class="miuix-switch" id="updateEfispCheckbox" type="checkbox" checked />
+        </label>
+        <div class="sheet-divider"></div>
+        <label class="sheet-row" for="debugModeCheckbox">
+          <div class="item-content">
+            <span class="item-title" id="lblDebugMode">模拟测试模式</span>
+            <span class="item-sub" id="subDebugMode">不写入真实分区，仅验证流程</span>
+          </div>
+          <input class="miuix-switch" id="debugModeCheckbox" type="checkbox" />
+        </label>
+      </div>
+
+      <!-- Preview-only simulator (hidden on real KernelSU devices) -->
+      <div id="previewSimSection" class="hidden">
+        <p class="sheet-label-sm" id="lblPreviewSim">预览状态切换（仅浏览器预览可见）</p>
+        <div class="sheet-group">
+          <div class="sheet-row">
+            <div class="item-content">
+              <span class="item-title" id="lblPreviewScene">模拟状态</span>
+            </div>
+            <div class="seg-control">
+              <button class="seg-btn" data-sim-val="normal" type="button" id="simNormalBtn">正常</button>
+              <button class="seg-btn" data-sim-val="ota" type="button" id="simOtaBtn">待OTA</button>
+              <button class="seg-btn" data-sim-val="bds" type="button" id="simBdsBtn">有更新</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+  <script>
+    (function ensureAssetsLoaded() {
+      function loadCssFallback() {
+        var link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.href = "./style.css";
+        document.head.appendChild(link);
+      }
+
+      function loadScriptFallback() {
+        if (window.__BL_FLASHER_LOADING__) return;
+        window.__BL_FLASHER_LOADING__ = true;
+        var script = document.createElement("script");
+        script.src = "./app.js";
+        script.async = false;
+        script.onload = function () {
+          window.__BL_FLASHER_LOADING__ = false;
+        };
+        script.onerror = function () {
+          window.__BL_FLASHER_LOADING__ = false;
+        };
+        document.body.appendChild(script);
+      }
+
+      var hasCss = Boolean(getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
+      if (!hasCss) loadCssFallback();
+      if (!window.__BL_FLASHER_LOADED__) loadScriptFallback();
+    })();
+  </script>
 </body>
 </html>
